@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.DS_Store
+assets/source/.media-cache.json
+assets/source/failures.json
+*.log
