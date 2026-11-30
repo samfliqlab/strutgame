@@ -1,7 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { unlockAudio } from './audio';
 import './styles.css';
+
+window.addEventListener('pointerdown', unlockAudio, { once: true });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

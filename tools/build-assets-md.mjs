@@ -1,6 +1,6 @@
 // Regenerates ASSETS.md from content/assets.mjs.  node tools/build-assets-md.mjs
 import { writeFileSync } from 'node:fs';
-import { AUDIO, CLIENTS, IMAGES, ITEMS, SIZES, VOICES, lookTree, picksFor } from '../content/assets.mjs';
+import { AUDIO, CLIENTS, IMAGES, ITEMS, SIZES, TTS_VOICE, VOICES, lookTree, picksFor } from '../content/assets.mjs';
 
 const looks = lookTree();
 const L = [];
@@ -15,10 +15,10 @@ Everything the playable artifact prototype needs: **Challenge 1 (Fashion Week, 4
 |---|---|---|
 | Base images (cast, clients, clay, items, mood boards, UI) | ${IMAGES.length} | \`tools/render-images.mjs\` (Klein), or by hand with the prompts below |
 | Look renders (every outfit combination) | ${looks.length} | \`tools/render-images.mjs\`. Too many to make by hand |
-| Voice lines (TTS) | ${AUDIO.length} | You. Scripts and voice direction below |
+| Voice lines (TTS) | ${AUDIO.length} | \`tools/render-audio.mjs\` (Gemini TTS on Runware), or record your own |
 | Music and SFX | 0 required | Optional. Without them I synthesise simple sounds in the browser |
 
-Cost at Runware's published prices: about **$1** for all ${IMAGES.length + looks.length} images.
+Cost: about **$0.85** for all ${IMAGES.length + looks.length} images and about **$0.15** for the voice lines.
 
 ## 1. How to make the images
 
@@ -86,9 +86,9 @@ Each clip plays over its still with a slow push-in and on-screen captions, so th
 
 ### Voices
 
-| Character | Direction |
-|---|---|`);
-for (const [k, v] of Object.entries(VOICES)) L.push(`| ${k} | ${v} |`);
+| Character | Gemini voice | Direction (sent as the style prompt) |
+|---|---|---|`);
+for (const [k, v] of Object.entries(VOICES)) L.push(`| ${k} | ${TTS_VOICE[k]} | ${v} |`);
 L.push(`\n### Lines\n\n| File | Voice | Plays | Still | Script |\n|---|---|---|---|---|`);
 for (const a of AUDIO) {
   L.push(`| \`public/audio/${a.id}.mp3\` | ${a.voice} | ${a.when} | \`${IMAGES.find((i) => i.id === a.still).file}\` | ${esc(a.text)} |`);

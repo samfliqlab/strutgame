@@ -35,18 +35,31 @@ const BROWSER_VOICE: Record<string, { pitch: number; rate: number; male?: boolea
 };
 
 let current: { stop(): void } | null = null;
-export function stopVoice() { current?.stop(); current = null; }
+let currentFile: HTMLAudioElement | null = null;
+export function stopVoice() { current?.stop(); current = null; currentFile = null; }
+/** 0..1 through the voice file now playing, or null when there's no file (captions then use an estimate). */
+export function voiceProgress(): number | null {
+  const a = currentFile;
+  return a && a.duration > 0 && isFinite(a.duration) ? a.currentTime / a.duration : null;
+}
 
-const fileExists = new Map<string, boolean>();
-function tryFile(id: string): Promise<HTMLAudioElement | null> {
-  if (fileExists.get(id) === false) return Promise.resolve(null);
+const missing = new Set<string>();
+// Plays public/audio/<id>.mp3. Resolves 'missing' if there's no file, 'blocked' if the browser refused to
+// autoplay, otherwise waits until the line finishes (or is stopped) and resolves 'played'.
+// Starts play() straight away rather than waiting for canplaythrough, which iOS Safari often never fires.
+function playFile(id: string): Promise<'played' | 'missing' | 'blocked'> {
+  if (missing.has(id)) return Promise.resolve('missing');
   return new Promise((resolve) => {
     const a = new Audio(`audio/${id}.mp3`);
-    a.preload = 'auto';
-    const done = (ok: boolean) => { fileExists.set(id, ok); resolve(ok ? a : null); };
-    a.addEventListener('canplaythrough', () => done(true), { once: true });
-    a.addEventListener('error', () => done(false), { once: true });
-    setTimeout(() => fileExists.has(id) || done(false), 2500);
+    let started = false, settled = false;
+    const end = (r: 'played' | 'missing' | 'blocked') => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
+    const timer = setTimeout(() => { if (!started) { a.pause(); missing.add(id); end('missing'); } }, 6000);
+    a.addEventListener('playing', () => { started = true; }, { once: true });
+    a.addEventListener('ended', () => end('played'));
+    a.addEventListener('error', () => { if (!started) missing.add(id); end(started ? 'played' : 'missing'); });
+    current = { stop: () => { a.pause(); end('played'); } };
+    currentFile = a;
+    a.play().catch((e: DOMException) => { if (e?.name === 'NotAllowedError') end('blocked'); });
   });
 }
 
@@ -56,14 +69,10 @@ export const estimateMs = (text: string) => Math.max(1600, text.split(/\s+/).len
 export async function playLine(id: string, voice: string, text: string): Promise<void> {
   stopVoice();
   if (muted) return wait(estimateMs(text));
-  const file = await tryFile(id);
-  if (file) {
-    return new Promise((resolve) => {
-      current = { stop: () => { file.pause(); resolve(); } };
-      file.onended = () => resolve();
-      file.play().catch(() => resolve());
-    });
-  }
+  const r = await playFile(id);
+  if (r === 'played') return;
+  currentFile = null;
+  if (r === 'blocked') return wait(estimateMs(text)); // no sound until the viewer taps; keep captions running
   const tts = await getClaudeTTS();
   if (tts) {
     let stopped = false;
@@ -104,6 +113,11 @@ function wait(ms: number) {
 
 // ------------------------------------------------------------------ SFX (synthesised; replaced by files if present)
 let ctx: AudioContext | null = null;
+/** Call from the first tap: unlocks audio on iOS (Web Audio and media elements). */
+export function unlockAudio() {
+  ac();
+  try { const a = new Audio(); a.muted = true; a.play().catch(() => {}); } catch { /* */ }
+}
 function ac() {
   if (!ctx) { try { ctx = new AudioContext(); } catch { return null; } }
   if (ctx.state === 'suspended') ctx.resume();

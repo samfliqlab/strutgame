@@ -221,6 +221,22 @@ export const VOICES = {
   gigi: 'Woman, 19. Posh London, bored, vocal fry, drawn-out vowels.',
 };
 
+// Gemini TTS preset voice per character (Runware google:gemini@3.8-flash-tts). The VOICES text above
+// is sent as settings.style, so each character keeps one voice and the direction on every line.
+export const TTS_MODEL = 'google:gemini@3.8-flash-tts';
+export const TTS_VOICE = {
+  kryssy: 'Gacrux',         // mature female
+  bree: 'Laomedeia',        // upbeat female
+  margaux: 'Erinome',       // clear female
+  tiffani: 'Zephyr',        // bright female
+  desmond: 'Algenib',       // gravelly male
+  carol: 'Sulafat',         // warm female
+  jade: 'Leda',             // youthful female
+  valentina: 'Pulcherrima', // forward female
+  kenji: 'Zubenelgenubi',   // casual male
+  gigi: 'Callirrhoe',       // easy-going female
+};
+
 export const AUDIO = [
   // Show open
   { id: 'vo_kryssy_welcome', voice: 'kryssy', still: 'kryssy_studio', when: 'First launch, show open',

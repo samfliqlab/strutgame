@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { estimateMs, playLine, sfx, stopVoice } from './audio';
+import { estimateMs, playLine, sfx, stopVoice, voiceProgress } from './audio';
 import { PEOPLE, Speaker, img, lineById } from './story';
 
 export function Stars({ n, of = 3, size = 18, animate = false }: { n: number; of?: number; size?: number; animate?: boolean }) {
@@ -49,7 +49,8 @@ export function Clip({ lineId, onDone }: { lineId: string; onDone: () => void })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineId]);
   const words = line.text.split(' ');
-  const shown = Math.min(words.length, Math.ceil((t / estimateMs(line.text)) * words.length));
+  const frac = voiceProgress() ?? t / estimateMs(line.text);
+  const shown = Math.min(words.length, Math.ceil(frac * 1.08 * words.length));
   const who = PEOPLE[line.voice]?.name ?? line.voice;
   return (
     <div className="clip" onClick={finish}>

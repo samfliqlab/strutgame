@@ -55,8 +55,8 @@ src/audio.ts           voice playback and synthesised sound effects
 src/App.tsx            screens; src/Sequence.tsx runs clips, cards and chats
 assets/source/         full-size Klein renders (768×1360, 1024², 1360×768)
 public/img/            phone-sized copies the game loads (tools/optimize-images.py)
-public/audio/          voice lines go here (see docs/ASSETS.md)
-tools/                 render-images.mjs (Runware), optimize-images.py, build-assets-md.mjs
+public/audio/          voice lines (tools/render-audio.mjs)
+tools/                 render-images.mjs, render-audio.mjs (Runware), optimize-images.py, build-assets-md.mjs
 docs/                  ASSETS.md (every asset, prompt and voice script), PLAN.md
 ```
 
@@ -80,7 +80,19 @@ npm run assets-doc
 
 ## Voice lines
 
-The 19 voice lines (scripts and voice direction in [docs/ASSETS.md](docs/ASSETS.md)) aren't recorded yet. Drop MP3s into `public/audio/` using the names listed there and the game uses them automatically. Until then a placeholder voice reads each line: Claude's voice when the build runs as a claude.ai artifact, otherwise the browser's built-in voice. Captions always show.
+All 19 voice lines are generated with **Gemini 3.8 Flash TTS on Runware** (`google:gemini@3.8-flash-tts`). Each character has one fixed preset voice (`TTS_VOICE` in `content/assets.mjs`), and their direction from `VOICES` is sent as the style prompt. The script trims silence and levels each line to about −16 LUFS with ffmpeg. Lines cost about $0.008 each.
+
+```bash
+RUNWARE_API_KEY=your_key node tools/render-audio.mjs
+```
+
+To redo a line, delete its MP3 in `public/audio/` and run the script again. Use `--only=vo_kryssy_welcome` to render one line. To use real recordings instead, drop MP3s with the same names into `public/audio/`.
+
+If a file is missing, the game falls back to a placeholder voice: Claude's voice inside a claude.ai artifact, otherwise the browser's built-in voice. Captions always show and follow the audio.
+
+## Play it on your phone (GitHub Pages)
+
+`.github/workflows/pages.yml` builds and deploys the game on every push to `main`. One-time setup: in the repo's **Settings → Pages**, set **Source** to **GitHub Actions**. The game is then live at `https://samfliqlab.github.io/strutgame/`.
 
 ## Not in this prototype
 

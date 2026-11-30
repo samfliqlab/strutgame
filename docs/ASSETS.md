@@ -6,10 +6,10 @@ Everything the playable artifact prototype needs: **Challenge 1 (Fashion Week, 4
 |---|---|---|
 | Base images (cast, clients, clay, items, mood boards, UI) | 55 | `tools/render-images.mjs` (Klein), or by hand with the prompts below |
 | Look renders (every outfit combination) | 480 | `tools/render-images.mjs`. Too many to make by hand |
-| Voice lines (TTS) | 19 | You. Scripts and voice direction below |
+| Voice lines (TTS) | 19 | `tools/render-audio.mjs` (Gemini TTS on Runware), or record your own |
 | Music and SFX | 0 required | Optional. Without them I synthesise simple sounds in the browser |
 
-Cost at Runware's published prices: about **$1** for all 535 images.
+Cost: about **$0.85** for all 535 images and about **$0.15** for the voice lines.
 
 ## 1. How to make the images
 
@@ -174,18 +174,18 @@ Each clip plays over its still with a slow push-in and on-screen captions, so th
 
 ### Voices
 
-| Character | Direction |
-|---|---|
-| kryssy | Woman, mid-50s. Mid-Atlantic glamour, low and purring, slow, amused, bone-dry. A pageant queen turned talk-show host. Never shouts; the menace is in the pauses. |
-| bree | Woman, 34. Sugary Southern US accent, bright and sweet, every compliment lands as an insult. |
-| margaux | Woman, 52. French accent, clipped, unimpressed, slightly bored. |
-| tiffani | Woman, 27. Fast California influencer, vocal fry, upspeak, half-laughing. |
-| desmond | Man, 41. Booming theatrical British stage voice, huge dynamics, gasps. |
-| carol | Woman, 61. Cheerful Midwestern US, passive-aggressive sing-song. |
-| jade | Woman, 23. Young London accent, giddy, fast, nervous laugh. |
-| valentina | Woman, 41. Italian accent, warm, smoky, dramatic. |
-| kenji | Man, 26. American, laid-back, dry, low energy, confident. |
-| gigi | Woman, 19. Posh London, bored, vocal fry, drawn-out vowels. |
+| Character | Gemini voice | Direction (sent as the style prompt) |
+|---|---|---|
+| kryssy | Gacrux | Woman, mid-50s. Mid-Atlantic glamour, low and purring, slow, amused, bone-dry. A pageant queen turned talk-show host. Never shouts; the menace is in the pauses. |
+| bree | Laomedeia | Woman, 34. Sugary Southern US accent, bright and sweet, every compliment lands as an insult. |
+| margaux | Erinome | Woman, 52. French accent, clipped, unimpressed, slightly bored. |
+| tiffani | Zephyr | Woman, 27. Fast California influencer, vocal fry, upspeak, half-laughing. |
+| desmond | Algenib | Man, 41. Booming theatrical British stage voice, huge dynamics, gasps. |
+| carol | Sulafat | Woman, 61. Cheerful Midwestern US, passive-aggressive sing-song. |
+| jade | Leda | Woman, 23. Young London accent, giddy, fast, nervous laugh. |
+| valentina | Pulcherrima | Woman, 41. Italian accent, warm, smoky, dramatic. |
+| kenji | Zubenelgenubi | Man, 26. American, laid-back, dry, low energy, confident. |
+| gigi | Callirrhoe | Woman, 19. Posh London, bored, vocal fry, drawn-out vowels. |
 
 ### Lines
 
