@@ -697,7 +697,8 @@ function Haul({ ctx, save, onClose, onStore, onOpen }: {
     setPhase('opening'); sfx.haul();
     setTimeout(() => setPhase('reveal'), 1500);
   };
-  useEffect(() => { if (ctx.free) open(); /* the tutorial gift opens straight away */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const opened = useRef(false);
+  useEffect(() => { if (ctx.free && !opened.current) { opened.current = true; open(); } /* the tutorial gift opens straight away */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Modal onClose={phase === 'opening' ? undefined : () => onClose(phase === 'reveal')} className="haul">
       {phase === 'offer' && (

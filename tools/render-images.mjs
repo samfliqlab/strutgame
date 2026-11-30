@@ -64,8 +64,10 @@ async function runware(task) {
       if (attempt < 4) { await sleep(1000 * 2 ** attempt); continue; }
       throw e;
     }
-    const retryable = res.status === 429 || res.status >= 500 || json.errors?.[0]?.code === 'serviceOverloaded';
-    if (retryable && attempt < 4) { await sleep(1000 * 2 ** attempt); continue; }
+    const code = json.errors?.[0]?.code;
+    // concurrentRequestLimitExceeded = the account's credit is reserved by requests still running: wait and retry
+    const retryable = res.status === 429 || res.status >= 500 || code === 'serviceOverloaded' || code === 'concurrentRequestLimitExceeded' || code === 'failedToTransferImage';
+    if (retryable && attempt < 8) { await sleep(Math.min(30_000, 1500 * 2 ** attempt)); continue; }
     if (!res.ok || json.errors?.length) {
       const e = json.errors?.[0] ?? {};
       throw new Error(`Runware ${res.status}: ${e.code ?? ''} ${e.message ?? ''} ${e.parameter ?? ''}`.trim());

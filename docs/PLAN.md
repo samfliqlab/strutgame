@@ -43,3 +43,13 @@ FLUX.2 [klein] 4B on Runware (`runware:400@4`, 4 steps, CFG 3.5).
 ## What to measure
 
 Haul opens per DAU; mood-board tap → Haul conversion; Post Mortem → Haul; clip watch-through and skip rate; Group Chat opens and choice taps; bribe usage; replays per Client; star distribution per Client; D1/D7/D30 retention for narrative-ad vs gameplay-ad installs.
+
+## V2 decisions (after first playtest)
+
+- **Onboarding:** Kryssy's welcome clip, then a tutorial where you style Kryssy herself (free Haul, coaching, minimum 2★), then her chat ("I'm taking a chance on you") with the Fashion Week brief, then straight into Client 1. The competition is introduced after Client 1 with a Kryssy clip and the 5 intros.
+- **Chats:** notification banners with quick replies, never full-screen on their own. Kryssy's chat opens after every level; the contestant chat at the end of each chapter.
+- **Tone:** Kryssy is sassy but on your side and never pushes a redo (the Redo button pulses instead). Contestants are catty, and really bully you only when you come last.
+- **Monetization copy:** no "Out-of-Pocket"; the sponsor requires Liquid Chrome Sunglasses. Hauls bought from a mood board go straight into styling. No trademarked event names ("Fashion Week", not "Paris Fashion Week").
+- **Choice and scoring:** 6 picks per slot (2 Haul, 4 Basic); every Client has its own wardrobe and palette. Basics reach 2★ easily and 3★ via the mood-board Basic; one Haul piece makes 3★ easy. Never below 1★.
+- **Competition (from Client 3):** contestants have fixed looks and scores; last place doesn't unlock the next level (not chapter). Gems are paid on the chapter ranking only. Sabotage cards come only from Hauls (every 3rd paid Haul) and ruin a contestant's best piece.
+- **Images:** the full 6-pick look tree is pre-rendered (6,336 images, about $13) and served from a Cloudflare R2 bucket instead of rendered live, so there's no wait and every image can be checked first.

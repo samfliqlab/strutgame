@@ -44,8 +44,11 @@ export function Clip({ lineId, onDone }: { lineId: string; onDone: () => void })
     doneRef.current = false;
     const start = performance.now();
     const iv = setInterval(() => setT(performance.now() - start), 80);
-    playLine(line.id, line.voice, line.text).then(() => setTimeout(finish, 450));
-    return () => { clearInterval(iv); stopVoice(); };
+    let cancelled = false;
+    let t: number | undefined;
+    // stopping the voice in cleanup resolves playLine too, so only auto-advance if this run is still live
+    playLine(line.id, line.voice, line.text).then(() => { if (!cancelled) t = window.setTimeout(finish, 450); });
+    return () => { cancelled = true; clearInterval(iv); clearTimeout(t); stopVoice(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineId]);
   const words = line.text.split(' ');

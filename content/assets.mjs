@@ -66,7 +66,7 @@ export const ITEMS = [
   I('g_pink_platforms', 'SHOES', 'designer', 'Pink Platforms', 'towering hot pink patent platform heels'),
   I('g_holo_boots', 'SHOES', 'designer', 'Holo Knee Boots', 'iridescent holographic knee-high heeled boots'),
   I('g_butterfly_updo', 'HAIR', 'designer', 'Butterfly Updo', 'playful twisted updo held with lots of small sparkly butterfly clips'),
-  I('g_bubblegum_waves', 'HAIR', 'designer', 'Bubblegum Waves', 'long glossy waves dyed bubblegum pink'),
+  { ...I('g_bubblegum_waves', 'HAIR', 'designer', 'Bubblegum Waves', 'long glossy waves dyed bubblegum pink'), dyed: true },
 
   // ---- Basics (shared wardrobe)
   I('b_lbd', 'DRESS', 'basic', 'Little Black Dress', 'simple black knee-length sleeveless shift dress'),
@@ -149,7 +149,7 @@ export const CLIENTS = [
     ],
   },
   {
-    id: 'valentina', name: 'Valentina Russo', age: 41, city: 'Milan', seed: 2202, picks: 'DEABCF', sponsor: true,
+    id: 'valentina', name: 'Valentina Russo', age: 41, city: 'Milan', seed: 2202, picks: 'DEABCF', sponsor: true, hairColour: 'dark brown',
     style: 'Old-Hollywood comeback: gold, ivory and emerald',
     look: 'an elegant Italian woman, 41, with olive skin, long dark brown hair, strong brows and faint laugh lines',
     selfieScene: 'wearing a cream cashmere sweater, taking a handheld selfie at a café table in a Milan piazza with the cathedral spires behind her, wistful smile',
@@ -185,7 +185,7 @@ export const CLIENTS = [
     ],
   },
   {
-    id: 'gigi', name: 'Gigi Baptiste', age: 19, city: 'London', seed: 4404, picks: 'DEABCF', sponsor: true,
+    id: 'gigi', name: 'Gigi Baptiste', age: 19, city: 'London', seed: 4404, picks: 'DEABCF', sponsor: true, hairColour: 'honey blonde',
     style: 'Y2K it-girl: hot pink, baby blue and holographic',
     look: 'a young woman, 19, long honey-blonde hair, freckles, a bored glamorous pout',
     selfieScene: 'wearing an oversized vintage black t-shirt with no logos, taking a handheld selfie in the back seat of a London black cab, unimpressed',
@@ -206,7 +206,7 @@ export const CLIENTS = [
 
 // Tutorial: the player styles Kryssy herself in her studio (3 picks per slot, no sponsor item).
 export const TUTORIAL = {
-  id: 'kryssy', name: 'Kryssy Kaye', age: 54, city: 'Her studio', seed: 5505, picks: 'DAB', sponsor: false,
+  id: 'kryssy', name: 'Kryssy Kaye', age: 54, city: 'Her studio', seed: 5505, picks: 'DAB', sponsor: false, hairColour: 'champagne blonde',
   style: 'Red-carpet glamour: scarlet, black and gold',
   slots: ['DRESS', 'SHOES', 'BAG', 'HAIR'],
   wardrobe: W('DAB',
@@ -296,7 +296,11 @@ for (const it of ITEMS) {
 export function lookPrompt(client, slot, item) {
   const who = client.id === 'kenji' ? 'him' : 'her';
   const keep = `Edit the first image. Keep the same person, face, skin tone, body, pose, camera angle, framing, lighting and background exactly the same. Keep every other item of clothing exactly as it is${client.sponsor ? ', including the chrome shield sunglasses' : ''}.`;
-  if (slot === 'HAIR') return `${keep} Change only the hairstyle to a ${item.desc}, keeping the natural hair colour. Photorealistic ${client.sponsor ? 'street style' : 'fashion'} photo.`;
+  if (slot === 'HAIR') {
+    // Hair edits used to drift the hair colour (and the face with it), so name the colour explicitly.
+    const colour = item.dyed ? '' : ` The hair colour must stay ${client.hairColour}.`;
+    return `${keep} Keep the exact same face, age and makeup. Change only the hairstyle to a ${item.desc}.${colour} Photorealistic ${client.sponsor ? 'street style' : 'fashion'} photo.`;
+  }
   const verb = slot === 'BAG' ? 'carried in one hand' : 'worn naturally and fitted to ' + who;
   return `${keep} Replace only the ${SLOT_NOUN[slot]} with the ${item.desc} shown in the second image, ${verb}. Photorealistic ${client.sponsor ? 'street style' : 'fashion'} photo.`;
 }
