@@ -11,10 +11,10 @@ npm install
 npm run dev
 ```
 
-The look tree (about 6,300 images) isn't in git. To play locally, copy the optimized looks into `public/img/looks/` (git-ignored), or point the game at the image bucket:
+The look tree (about 6,300 images) isn't in git. Production builds load it from the Cloudflare bucket. In dev, either copy the optimized looks into `public/img/looks/` (git-ignored), or point dev at the bucket:
 
 ```bash
-VITE_LOOKS_BASE=https://your-bucket-url/looks npm run dev
+VITE_LOOKS_BASE=https://pub-7b82c7266e404a59b287746a6f174f56.r2.dev/looks npm run dev
 ```
 
 ## First-time flow
@@ -67,7 +67,7 @@ Everything is generated on Runware. Images use FLUX.2 [klein] 4B: about $0.15 fo
 ## Hosting
 
 - **Game:** GitHub Pages. `.github/workflows/pages.yml` builds and deploys on every push to `main`. One-time setup: in **Settings → Pages**, set **Source** to **GitHub Actions**.
-- **Look tree:** a Cloudflare R2 bucket with public access. Upload with `tools/upload-looks.mjs`, then set the repo variable `LOOKS_BASE_URL` (**Settings → Secrets and variables → Actions → Variables**) to the bucket's public URL plus `/looks`. The Pages build passes it to the game as `VITE_LOOKS_BASE`.
+- **Look tree:** Cloudflare R2 bucket `strut-looks`, public at `https://pub-7b82c7266e404a59b287746a6f174f56.r2.dev/looks`. Production builds load looks from there by default. To use another bucket or a custom domain, set the repo variable `LOOKS_BASE_URL` (**Settings → Secrets and variables → Actions → Variables**); the Pages build passes it to the game as `VITE_LOOKS_BASE`. Upload with `node tools/upload-looks.mjs <dir>`, which uses a Cloudflare API token.
 
 ## Not in this prototype
 

@@ -37,7 +37,7 @@ python3 tools/optimize-images.py ../strut-looks/looks ../strut-looks/web
 node tools/upload-looks.mjs ../strut-looks/web
 ```
 
-The upload needs `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`. To play locally without the bucket, copy `../strut-looks/web` to `public/img/looks` (git-ignored).
+The upload uses a Cloudflare API token (`CLOUDFLARE_API_TOKEN`) with R2 write access to the `strut-looks` bucket. To play locally without the bucket, copy `../strut-looks/web` to `public/img/looks` (git-ignored).
 
 Optional: `--client=jade` renders one client's looks, `--concurrency=4` sets parallel requests. Behind an HTTPS proxy (for example a Claude cloud session), add `NODE_USE_ENV_PROXY=1` so Node's fetch uses it. If the proxy injects the Runware key, leave `RUNWARE_API_KEY` unset. After base images, run `python3 tools/optimize-images.py` to make the smaller copies the game loads from `public/img/`.
 

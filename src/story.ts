@@ -9,10 +9,13 @@ export type Contestant = Exclude<Speaker, 'kryssy' | 'you'>;
 export type Thread = 'group' | 'kryssy';
 
 export const img = (file: string) => `img/${file}`;
-// The full look tree (~6,300 images) is served from an image bucket in production. Set VITE_LOOKS_BASE
-// to its URL at build time; locally the looks sit in public/img/looks (git-ignored).
-const LOOKS_ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_LOOKS_BASE;
-const LOOKS_BASE = LOOKS_ENV ? LOOKS_ENV.replace(/\/$/, '') : 'img/looks';
+// The full look tree (~6,300 images) is served from the R2 bucket in production builds; VITE_LOOKS_BASE
+// overrides it. In dev the looks come from public/img/looks (git-ignored).
+const ENV = (import.meta as unknown as { env?: Record<string, string | boolean | undefined> }).env ?? {};
+const R2_LOOKS = 'https://pub-7b82c7266e404a59b287746a6f174f56.r2.dev/looks'; // Cloudflare R2 bucket strut-looks
+const LOOKS_BASE = typeof ENV.VITE_LOOKS_BASE === 'string' && ENV.VITE_LOOKS_BASE
+  ? ENV.VITE_LOOKS_BASE.replace(/\/$/, '')
+  : ENV.PROD ? R2_LOOKS : 'img/looks';
 export const itemById = (id: string) => ITEMS.find((i) => i.id === id)!;
 export const levelById = (id: string) => LEVELS.find((l) => l.id === id)!;
 export const lineById = (id: string) => AUDIO.find((a) => a.id === id)!;
