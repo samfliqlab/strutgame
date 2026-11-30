@@ -1,20 +1,18 @@
 import { useEffect, useState } from 'react';
 import { sfx } from './audio';
 import { Bubble, ChatView, Clip } from './components';
-import { Flags, Node, SEQUENCES, Speaker } from './story';
+import { Node, SEQUENCES, Speaker } from './story';
 
 type Props = {
   id: string;
-  flags: Flags;
   onMsg: (thread: 'group' | 'kryssy', from: Speaker, text: string) => void;
-  onFlag: (k: string, v: string) => void;
   onDone: () => void;
 };
 
 const isChat = (n?: Node) => n?.k === 'msg' || n?.k === 'choice';
 const typingMs = (text: string) => 650 + Math.min(1400, text.length * 18);
 
-export function Sequence({ id, flags, onMsg, onFlag, onDone }: Props) {
+export function Sequence({ id, onMsg, onDone }: Props) {
   const nodes = SEQUENCES[id];
   const [i, setI] = useState(0);
   const [log, setLog] = useState<Bubble[]>([]);
@@ -42,7 +40,7 @@ export function Sequence({ id, flags, onMsg, onFlag, onDone }: Props) {
 
   useEffect(() => {
     if (!node || node.k !== 'msg') return;
-    const text = typeof node.text === 'function' ? node.text(flags) : node.text;
+    const text = node.text;
     setTyping(node.from);
     const t = setTimeout(() => {
       setTyping(null);
@@ -80,7 +78,6 @@ export function Sequence({ id, flags, onMsg, onFlag, onDone }: Props) {
     if (node.k !== 'choice') return;
     const o = node.options[idx];
     say('you', o.label, node.thread);
-    onFlag(node.flag, o.value);
     if (o.reply) {
       const r = o.reply;
       setTimeout(() => setTyping(r.from), 400);

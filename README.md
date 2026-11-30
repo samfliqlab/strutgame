@@ -1,8 +1,8 @@
 # Strut: Queen of the Runway
 
-A playable prototype of **Strut**, a styling game set on a reality fashion-competition show. It uses Cover Club's mechanics and monetization. The story is thin on purpose: a sassy host, catty competitors and quirky Clients, in short direct-to-camera clips, chats and mood boards, all pointing the player towards opening Hauls.
+A playable prototype of **Strut**, a styling game set on a reality fashion-competition show. It uses Cover Club's mechanics and monetization. The story is thin on purpose: a sassy host who's on your side, catty competitors and quirky Clients, delivered in short direct-to-camera clips, chats and mood boards, all pointing the player towards opening Hauls.
 
-This build covers **Challenge 1: Fashion Week** (4 Clients) and a locked **Challenge 2: Rodeo Drive** teaser.
+This build has a **tutorial** (style Kryssy herself), **Challenge 1: Fashion Week** (4 Clients) and a locked **Challenge 2: Rodeo Drive** teaser.
 
 ## Run it
 
@@ -11,91 +11,65 @@ npm install
 npm run dev
 ```
 
-Open the URL Vite prints. On a computer, use the browser's phone emulation, or just narrow the window. To make a production build in `dist/`:
+The look tree (about 6,300 images) isn't in git. To play locally, copy the optimized looks into `public/img/looks/` (git-ignored), or point the game at the image bucket:
 
 ```bash
-npm run build
+VITE_LOOKS_BASE=https://your-bucket-url/looks npm run dev
 ```
 
-The build uses relative paths (`base: './'`), so `dist/` works from any static host or subfolder.
+## First-time flow
 
-## What's in the prototype
+1. **Kryssy's welcome clip:** "You think you're good enough…? Why don't you start with me?"
+2. **Tutorial:** style Kryssy in her studio. She gives you a free Haul with her four designer pieces, then coaches you through the slots. You can't score below 2★.
+3. **Kryssy's chat:** "I'm taking a chance on you." She then briefs you on Fashion Week, mood boards, the liquid-chrome trend and the sponsor's sunglasses.
+4. **Fashion Week Client 1 (Jade).** Kryssy coaches you through the mood board the first time.
+5. **Meet your competition:** Kryssy's clip and the 5 competitor intros. The Group Chat then starts as notification banners.
+6. **Client 2:** the contestants get catty in the chat.
+7. **Clients 3 and 4 are ranked** against the contestants. Last place doesn't unlock the next Client. Last place also gets you bullied in the chat, and you can sabotage contestants.
+8. **End of chapter:** Kryssy's win clip, the final Fashion Week ranking (with a gem reward), the contestant group chat, then the Rodeo Drive teaser.
 
-| Feature | Where |
-|---|---|
-| Show open: Kryssy's welcome, meet the 5 competitors, first Group Chat, "Bold or classic?" fake choice | `SEQUENCES.open` in `src/story.ts` |
-| Challenge card with star progress bar and gate (10 of 12 ★) | `App.tsx` → `hq`, `challenge` |
-| Client intro clip (still + voice + captions) → mood board → styling | `App.tsx` → `level` |
-| Mood board: mostly Haul pieces; tapping one opens a Haul with that piece guaranteed | `MoodBoard`, `Haul` |
-| Clay → look: 4 slots unlock in order plus the locked Out-of-Pocket (Chrome Shields) | `Styler` |
-| Results: runway flash, stars, score name (basic bitch / it's giving mid / slay queen), Kryssy's verdict | `Results` |
-| Kryssy's Post Mortem texts: warm praise for Haul pieces, jokes for Basics, redo offer | `postMortem()` in `story.ts` |
-| Group Chat between Clients with fake choices that are called back later | `SEQUENCES.after_*` |
-| Liquid Chrome Haul (💎100, 3 pieces, no duplicates, odds shown) | `rollHaul()` in `state.ts` |
-| Gems: start 120, fake rewarded ad (+25), fake IAP packs, Sugar Baby VIP | `Store` |
-| Bribe the judges: 💎60 per missing star unlocks the next Challenge | `Bribe`, `bribeCost()` |
-| Phone: full chat history for the Group Chat and Kryssy | `Phone` |
+## Systems
+
+| System | How it works | Where |
+|---|---|---|
+| Wardrobes | Each Client has their own palette and style, with 6 picks per slot: 2 Designer (Haul), 2 good Basic, 1 okay, 1 weak | `content/assets.mjs` |
+| Scoring (hidden) | Designer 10, good Basic 6, okay 3, weak 1, plus 4 if on the mood board. 3★ at 28 or more, 2★ at 18, never below 1★ | `points()` in `src/story.ts` |
+| Mood boards | 3 Designer pieces and 1 good Basic. The Basic route (mood-board Basic plus good Basics) reaches 3★ without a Haul | `MOOD` |
+| Contestants | Each has a fixed design per Client, which is a path in that Client's look tree, scored the same way. Carol is lowest (18), so a good all-Basic look (24) never comes last | `CONTESTANT_LOOKS` |
+| Sabotage | Ruins a contestant's best piece (swaps it for the weak Basic, also in the tree). Cards come **only** from Hauls: every 3rd paid Haul includes one | `sabotagedPath()`, `rollHaul()` |
+| Star gate | 10 of 12 ★ to clear Fashion Week; or bribe the judges for 💎60 per missing star | `CHALLENGE.gate` |
+| Chapter ranking | Totals across all four Clients. Gems for 1st–6th: 200 / 120 / 80 / 50 / 30 / 20 | `chapterRanking()` |
+| Haul | 💎100 for 3 pieces with no duplicates. Opened from a level, it draws from that Client's pieces. A mood-board tap includes that piece; after buying, you go straight into styling | `Haul` |
+| Chats | Notification banners on any screen, with quick-reply chips. Kryssy's chat opens after every level, and the contestant chat opens at the end of the chapter | `Notifications`, `NOTES` |
+| Gems | Start with 120. Fake rewarded ad (+25), fake packs, Sugar Baby | `Store` |
 
 Progress saves to `localStorage`. **Reset prototype** at the bottom of the home screen starts over.
-
-### Scoring (never shown to the player)
-
-D = Designer (Haul) 10 pts, A = good Basic 6, B = weak Basic 1, plus 4 if the piece is on the Client's mood board. 3★ at 28 or more, 2★ at 18, 1★ at 10.
-
-- All good Basics: Jade and Kenji 3★ (each has one Basic on their mood board), Valentina and Gigi 2★. That totals exactly the 10★ gate, so **the gate can be reached with Basics alone** by playing well.
-- One Designer piece from the mood board gets any Client to 3★, so a single Haul makes the gate easy.
 
 ## Repository layout
 
 ```
-content/assets.mjs     single source of truth: items, Clients, image prompts, voice scripts
-src/story.ts           mood boards, scoring, sequences, Group Chats, Post Mortems
-src/state.ts           save data, Haul roll, bribe cost
-src/audio.ts           voice playback and synthesised sound effects
-src/App.tsx            screens; src/Sequence.tsx runs clips, cards and chats
-assets/source/         full-size Klein renders (768×1360, 1024², 1360×768)
+content/assets.mjs     items, wardrobes, Clients, image prompts, voice scripts and voices
+src/story.ts           mood boards, scoring, contestants, sabotage, sequences, notifications, Kryssy's lines
+src/state.ts           save data, rankings, unlock rules, Haul roll, bribe cost
+src/audio.ts           voice playback (files → placeholder TTS) and synthesised sound effects
+src/App.tsx            screens; src/Sequence.tsx plays clips, cards and full-screen chats
+assets/source/         full-size base renders (cast, clients, items, UI)
 public/img/            phone-sized copies the game loads (tools/optimize-images.py)
 public/audio/          voice lines (tools/render-audio.mjs)
-tools/                 render-images.mjs, render-audio.mjs (Runware), optimize-images.py, build-assets-md.mjs
-docs/                  ASSETS.md (every asset, prompt and voice script), PLAN.md
+tools/                 render-images.mjs, render-audio.mjs (Runware), optimize-images.py, upload-looks.mjs, build-assets-md.mjs
+docs/                  ASSETS.md (every image prompt, wardrobe and voice script), PLAN.md
 ```
 
-## Images
+## Images and voices
 
-All 535 images were made with FLUX.2 [klein] 4B on Runware for about $0.85: 55 base images plus 480 looks. Each Client's looks form a tree. Every pick edits the previous shot using **[previous shot, item thumbnail]** as references. So `looks/jade/DAB.webp` is Jade's clay with the Designer top, then Basic-A trousers, then Basic-B shoes. See [docs/ASSETS.md](docs/ASSETS.md).
+Everything is generated on Runware. Images use FLUX.2 [klein] 4B: about $0.15 for the base images and about $13 for the 6,336-look tree. Voices use Gemini 3.8 Flash TTS: about $0.15 for all 20 lines. Each look edits the previous shot with **[previous shot, item thumbnail]** as references, so `looks/jade/DAC.webp` is Jade's clay with Designer-D top, then Basic-A trousers, then Basic-C shoes. See [docs/ASSETS.md](docs/ASSETS.md) for all the commands.
 
-To change an image, edit its prompt in `content/assets.mjs`, delete the file (and any looks built from it), then run:
+## Hosting
 
-```bash
-RUNWARE_API_KEY=your_key node tools/render-images.mjs
-```
-
-```bash
-npm run optimize
-```
-
-```bash
-npm run assets-doc
-```
-
-## Voice lines
-
-All 19 voice lines are generated with **Gemini 3.8 Flash TTS on Runware** (`google:gemini@3.8-flash-tts`). Each character has one fixed preset voice (`TTS_VOICE` in `content/assets.mjs`), and their direction from `VOICES` is sent as the style prompt. The script trims silence and levels each line to about −16 LUFS with ffmpeg. Lines cost about $0.008 each.
-
-```bash
-RUNWARE_API_KEY=your_key node tools/render-audio.mjs
-```
-
-To redo a line, delete its MP3 in `public/audio/` and run the script again. Use `--only=vo_kryssy_welcome` to render one line. To use real recordings instead, drop MP3s with the same names into `public/audio/`.
-
-If a file is missing, the game falls back to a placeholder voice: Claude's voice inside a claude.ai artifact, otherwise the browser's built-in voice. Captions always show and follow the audio.
-
-## Play it on your phone (GitHub Pages)
-
-`.github/workflows/pages.yml` builds and deploys the game on every push to `main`. One-time setup: in the repo's **Settings → Pages**, set **Source** to **GitHub Actions**. The game is then live at `https://samfliqlab.github.io/strutgame/`.
+- **Game:** GitHub Pages. `.github/workflows/pages.yml` builds and deploys on every push to `main`. One-time setup: in **Settings → Pages**, set **Source** to **GitHub Actions**.
+- **Look tree:** a Cloudflare R2 bucket with public access. Upload with `tools/upload-looks.mjs`, then set the repo variable `LOOKS_BASE_URL` (**Settings → Secrets and variables → Actions → Variables**) to the bucket's public URL plus `/looks`. The Pages build passes it to the game as `VITE_LOOKS_BASE`.
 
 ## Not in this prototype
 
-- Only 3 picks per slot (the real game has 6), because every combination is rendered in advance. The real game would render looks live on the server.
-- One Challenge and one Haul, so "Haul styles score best in their own Challenge" isn't exercised yet.
 - Purchases and ads are fake.
+- One Challenge, so "Haul styles score best in their own Challenge" isn't exercised yet.

@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Make the phone-sized copies the game loads: assets/source/** -> public/img/** (WebP).
-Portrait shots 540 px wide, squares 400 px, landscape cards 900 px. Needs Pillow."""
+"""Make the phone-sized copies the game loads (WebP). Needs Pillow.
+Portrait shots 540 px wide, squares 400 px, landscape cards 900 px.
+
+  python3 tools/optimize-images.py                       # assets/source -> public/img (base images)
+  python3 tools/optimize-images.py SRC DST               # e.g. the look tree: ../strut-looks/looks ../strut-looks/web
+"""
+import sys
 from pathlib import Path
 from PIL import Image
 
-SRC, DST = Path('assets/source'), Path('public/img')
+SRC, DST = (Path(sys.argv[1]), Path(sys.argv[2])) if len(sys.argv) == 3 else (Path('assets/source'), Path('public/img'))
 n = before = after = 0
 for f in sorted(SRC.rglob('*.webp')):
     out = DST / f.relative_to(SRC)

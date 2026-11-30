@@ -5,6 +5,7 @@
 //   node tools/render-images.mjs --dry-run                        # counts + cost estimate
 //   RUNWARE_API_KEY=... node tools/render-images.mjs --only=base  # base images only (no looks)
 //   RUNWARE_API_KEY=... node tools/render-images.mjs --only=looks --client=jade
+//   RUNWARE_API_KEY=... node tools/render-images.mjs --only=looks --looks-out=../strut-looks   # full tree outside the repo
 //
 // Output: ./out/<file>. Re-running skips files that already exist, so to redo a bad
 // image just delete it and run again (delete its looks/ children too if it's a look).
@@ -36,7 +37,9 @@ if (args['dry-run']) {
 }
 // No key set: assume an egress proxy injects the Authorization header.
 
-const pathOf = (file) => join(OUT, file);
+// Looks can live outside the repo (the full 6-pick tree is ~6,300 images): --looks-out=/some/dir
+const LOOKS_OUT = args['looks-out'];
+const pathOf = (file) => (LOOKS_OUT && file.startsWith('looks/') ? join(LOOKS_OUT, file) : join(OUT, file));
 const fileById = new Map([...base, ...lookTree()].map((i) => [i.id, i.file]));
 const failures = [];
 
@@ -130,7 +133,7 @@ if (doBase) {
 
 // ---- 2. looks, breadth-first: each depth edits the shot from the depth before
 if (doLooks) {
-  for (let depth = 0; depth < 4; depth++) {
+  for (let depth = 0; depth < Math.max(...looks.map((l) => l.depth)) + 1; depth++) {
     const layer = looks.filter((l) => l.depth === depth && existsSync(pathOf(fileById.get(l.base))));
     await pool(layer, (l) => render(l, l.itemRef ? [l.base, l.itemRef] : [l.base], l.seed));
   }

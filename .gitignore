@@ -4,3 +4,8 @@ dist/
 assets/source/.media-cache.json
 assets/source/failures.json
 *.log
+
+# The look tree (~6,300 images) lives in the image bucket, not git. Locally, put the
+# optimized looks in public/img/looks to play without a bucket.
+public/img/looks/
+assets/source/looks/

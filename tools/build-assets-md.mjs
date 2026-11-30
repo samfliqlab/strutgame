@@ -1,6 +1,6 @@
 // Regenerates ASSETS.md from content/assets.mjs.  node tools/build-assets-md.mjs
 import { writeFileSync } from 'node:fs';
-import { AUDIO, CLIENTS, IMAGES, ITEMS, SIZES, TTS_VOICE, VOICES, lookTree, picksFor } from '../content/assets.mjs';
+import { AUDIO, IMAGES, LEVELS, SIZES, TTS_VOICE, VOICES, lookTree, picksFor } from '../content/assets.mjs';
 
 const looks = lookTree();
 const L = [];
@@ -30,25 +30,35 @@ node tools/render-images.mjs --dry-run
 RUNWARE_API_KEY=your_key node tools/render-images.mjs --only=base
 \`\`\`
 
-**Check the base images before rendering the looks.** Every look builds on the clays and item thumbnails, so a bad clay ruins 120 looks. To redo an image, delete its file and run the script again; existing files are skipped. Then:
+**Check the base images before rendering the looks.** Every look builds on the clays and item thumbnails, so a bad clay ruins a whole Client's tree. To redo an image, delete its file and run the script again; existing files are skipped.
+
+The look tree (${looks.length} images) is too big for git, so it renders outside the repo and goes to the image bucket:
 
 \`\`\`bash
-RUNWARE_API_KEY=your_key node tools/render-images.mjs --only=looks
+RUNWARE_API_KEY=your_key node tools/render-images.mjs --only=looks --looks-out=../strut-looks
 \`\`\`
 
-Optional: \`--client=jade\` renders one client's looks, \`--concurrency=4\` sets parallel requests. Behind an HTTPS proxy (for example a Claude cloud session), add \`NODE_USE_ENV_PROXY=1\` so Node's fetch uses it. If the proxy injects the Runware key, leave \`RUNWARE_API_KEY\` unset. Then run \`python3 tools/optimize-images.py\` to make the smaller copies the game loads from \`public/img/\`.
+\`\`\`bash
+python3 tools/optimize-images.py ../strut-looks/looks ../strut-looks/web
+\`\`\`
 
-Everything lands in \`assets/source/\`, using the paths in the tables below. Commit both \`assets/source/\` (full-size originals) and \`public/img/\` (what the game ships).
+\`\`\`bash
+node tools/upload-looks.mjs ../strut-looks/web
+\`\`\`
+
+The upload needs \`R2_ACCOUNT_ID\`, \`R2_ACCESS_KEY_ID\`, \`R2_SECRET_ACCESS_KEY\` and \`R2_BUCKET\`. To play locally without the bucket, copy \`../strut-looks/web\` to \`public/img/looks\` (git-ignored).
+
+Optional: \`--client=jade\` renders one client's looks, \`--concurrency=4\` sets parallel requests. Behind an HTTPS proxy (for example a Claude cloud session), add \`NODE_USE_ENV_PROXY=1\` so Node's fetch uses it. If the proxy injects the Runware key, leave \`RUNWARE_API_KEY\` unset. After base images, run \`python3 tools/optimize-images.py\` to make the smaller copies the game loads from \`public/img/\`.
 
 ### How look rendering works
 
-The game is 9:16 (768×1360). Every Challenge 1 client has **5 slots: 4 the player picks plus the locked Out-of-Pocket** (the sponsor's Chrome Shield sunglasses, which are already on the clay).
+The game is 9:16 (768×1360). Every Fashion Week Client has **5 slots: 4 the player picks, plus the sponsor's Liquid Chrome Sunglasses**, which are locked and already on the clay.
 
-The slots unlock in order. Each slot offers 3 picks: **D** = Designer (from the Haul), **A** = good Basic, **B** = weak Basic. Each step is a full regeneration: **references = [previous shot, new item thumbnail]**, with a prompt that keeps everything else. Hair is changed by text only, because a hairstyle reference image would carry its mannequin face into the shot.
+Slots unlock in order. Each Client has its own wardrobe, and each slot offers 6 picks, identified by a one-letter code: **D, E** = Designer (from the Haul), **A, C** = good Basic, **F** = okay Basic, **B** = weak Basic. The tutorial (styling Kryssy) offers 3: D, A and B.
 
-Looks are named by the picks so far: \`looks/jade/DAB.webp\` = Jade with the Designer top, Basic-A trousers and Basic-B shoes. Per client that's 3 + 9 + 27 + 81 = 120 images.
+Each step is a full regeneration with **references = [previous shot, new item thumbnail]** and a prompt that keeps everything else. Hair is changed by text only, because a hairstyle reference image would carry its mannequin face into the shot.
 
-> The prototype shows 3 picks per slot (the real game shows 6) because every combination has to be rendered before play. With 6 picks it would be 1,554 images per client.
+Looks are named by the picks so far: \`looks/jade/DAC.webp\` = Jade with Designer-D top, Basic-A trousers and Basic-C shoes. Per Fashion Week Client that's 6 + 36 + 216 + 1,296 = 1,554 images; the tutorial is 120.
 
 If one look in the tree comes out wrong, delete that file **and every file in the same folder whose name starts with it** (for example, deleting \`DA.webp\` also means deleting \`DAA.webp\`, \`DAB.webp\` …), then run the script again.
 
@@ -71,10 +81,13 @@ for (const [title, f] of groups) {
 }
 
 L.push(`## 3. Clients, slots and picks\n`);
-for (const c of CLIENTS) {
-  L.push(`**${c.name}** (${c.age}, ${c.city}): \`looks/${c.id}/\`, ${3 + 9 + 27 + 81} renders\n\n| # | Slot | D (Designer) | A (Basic) | B (Basic) |\n|---|---|---|---|---|`);
-  c.slots.forEach((s, n) => { const p = picksFor(s); L.push(`| ${n + 1} | ${s} | ${p.D.name} | ${p.A.name} | ${p.B.name} |`); });
-  L.push(`| 5 | SHADES | Chrome Shields (Out-of-Pocket, locked, already on the clay) | | |\n`);
+for (const c of LEVELS) {
+  const codes = [...'DEACFB'].filter((k) => c.picks.includes(k));
+  const n = looks.filter((l) => l.id.startsWith(`look_${c.id}_`)).length;
+  L.push(`**${c.name}** (${c.city}): ${c.style}. \`looks/${c.id}/\`, ${n} renders\n\n| # | Slot | ${codes.map((k) => `${k} (${'DE'.includes(k) ? 'Designer' : 'Basic'})`).join(' | ')} |\n|---|---|${codes.map(() => '---').join('|')}|`);
+  c.slots.forEach((s, i) => { const p = picksFor(c, s); L.push(`| ${i + 1} | ${s} | ${codes.map((k) => p[k].name).join(' | ')} |`); });
+  if (c.sponsor) L.push(`| 5 | SPONSOR | Liquid Chrome Sunglasses (locked, already on the clay) |${codes.slice(1).map(() => ' |').join('')}`);
+  L.push('');
 }
 L.push(`Look prompt template (from \`lookPrompt()\` in \`content/assets.mjs\`):\n\n> ${looks[0].prompt}\n`);
 

@@ -142,3 +142,63 @@ export function Modal({ children, onClose, className = '' }: { children: React.R
     </div>
   );
 }
+
+// ------------------------------------------------------------------ notifications
+export type Banner = {
+  id: number; thread: 'group' | 'kryssy'; from: string; text: string;
+  replies?: { label: string }[];
+};
+
+/** Phone-style banners that slide down from the top on any screen. Tap to open the chat. */
+export function Notifications({ banners, onOpen, onReply, onDismiss }: {
+  banners: Banner[]; onOpen: (b: Banner) => void; onReply: (b: Banner, i: number) => void; onDismiss: (id: number) => void;
+}) {
+  return (
+    <div className="notes">
+      {banners.slice(-2).map((b) => <NoteBanner key={b.id} b={b} onOpen={onOpen} onReply={onReply} onDismiss={onDismiss} />)}
+    </div>
+  );
+}
+function NoteBanner({ b, onOpen, onReply, onDismiss }: {
+  b: Banner; onOpen: (b: Banner) => void; onReply: (b: Banner, i: number) => void; onDismiss: (id: number) => void;
+}) {
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    const t1 = setTimeout(() => setLeaving(true), b.replies ? 9000 : 4500);
+    const t2 = setTimeout(() => onDismiss(b.id), b.replies ? 9400 : 4900);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [b.id]);
+  const p = PEOPLE[b.from];
+  return (
+    <div className={`note ${leaving ? 'leaving' : ''}`} onClick={() => onOpen(b)} role="button">
+      <img className="note-av" src={p?.avatar} alt="" />
+      <div className="note-body">
+        <div className="note-top"><b>{b.thread === 'group' ? 'QOTR Contestants 👑' : 'Kryssy Kaye 💋'}</b><span>now</span></div>
+        <div className="note-text">{b.thread === 'group' && <b>{p?.name}: </b>}{b.text}</div>
+        {b.replies && (
+          <div className="note-replies">
+            {b.replies.map((r, i) => (
+              <button key={i} onClick={(e) => { e.stopPropagation(); sfx.tap(); onReply(b, i); }}>{r.label}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Kryssy coaching bubble
+export function Coach({ text, action, onAction, position = 'top' }: {
+  text: string; action?: string; onAction?: () => void; position?: 'top' | 'bottom';
+}) {
+  return (
+    <div className={`coach ${position}`}>
+      <img src={PEOPLE.kryssy.avatar} alt="" />
+      <div>
+        <p>{text}</p>
+        {action && <button className="btn primary small" onClick={onAction}>{action}</button>}
+      </div>
+    </div>
+  );
+}
