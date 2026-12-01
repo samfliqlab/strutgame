@@ -8,6 +8,7 @@ import {
   Speaker, TUTORIAL, Thread, clayImg, itemById, itemImg, levelById, selfieImg, web,
 } from './data';
 import { Sequence } from './Sequence';
+import { ensurePrebuilt, levelIndex, prebuildTarget } from './prebuild';
 import {
   Design, Pending, Save, bestRank, challengeComplete, challengeOf, challengeRanking, challengeStars, challengeUnlocked,
   clientUnlocked, isRanked, loadSave, missingStars, rankClient, rankOf, resetSave, rollHaul, scorePicks, writeSave,
@@ -81,9 +82,22 @@ export default function App() {
   );
 
   // ------------------------------------------------------------ flow
-  const startLevel = (levelId: string) => {
+  /** Pre-build up to the level two ahead of `currentIndex` (and always the first three Client levels). */
+  const prebuild = (currentIndex: number) => {
+    const rolled = ensurePrebuilt(saveRef.current, prebuildTarget(currentIndex));
+    if (Object.keys(rolled).length) update((s) => ({ ...s, rolled: { ...s.rolled, ...rolled } }));
+  };
+  // resume pre-building after a reload
+  useEffect(() => { if (save.started) prebuild(Math.max(0, ...Object.keys(save.best).map(levelIndex))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startLevel = (levelId: string, reshuffle = false) => {
     const lv = levelById(levelId);
-    const options = rollPicks(lv);
+    const s0 = saveRef.current;
+    // the first play uses the picks rolled ahead (already pre-built); replays reshuffle
+    const pre = !reshuffle && !s0.best[levelId] ? s0.rolled?.[levelId] : undefined;
+    const options = pre ?? rollPicks(lv);
+    if (pre) update((s) => { const r = { ...s.rolled }; delete r[levelId]; return { ...s, rolled: r }; });
+    prebuild(levelIndex(levelId));
     const first = !saveRef.current.best[levelId];
     // warm the browser cache while the intro clip plays, and start the first slot's renders
     const warm = (u: string) => { const im = new Image(); im.src = u; };
@@ -143,7 +157,7 @@ export default function App() {
       <div className="logo"><h1>STRUT</h1><p>Queen of the Runway</p></div>
       <button className="btn primary big" onClick={() => {
         sfx.tap();
-        if (!save.started) { update((s) => ({ ...s, started: true })); runSeq(['intro'], () => startLevel(TUTORIAL.id)); }
+        if (!save.started) { update((s) => ({ ...s, started: true })); prebuild(0); runSeq(['intro'], () => startLevel(TUTORIAL.id)); }
         else if (!save.tutorialDone) startLevel(TUTORIAL.id);
         else setScreen({ s: 'hq' });
       }}>{save.started ? 'Continue' : 'Strut in'}</button>

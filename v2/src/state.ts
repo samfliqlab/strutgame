@@ -27,12 +27,13 @@ export type Save = {
   cleared: Record<string, 'stars' | 'bribe'>; // challenge -> how it was passed
   paid: Record<string, boolean>;           // challenge ranking payout done
   freeDesign: boolean;                     // a show-paid design is waiting to be made
+  rolled: Record<string, Record<string, string[]>>; // picks rolled ahead for pre-built levels (first play)
   muted: boolean;
 };
 
 export const NEW_SAVE: Save = {
   started: false, tutorialDone: false, gems: ECONOMY.startGems, vip: false, owned: [], designs: [], cards: 0, paidHauls: 0,
-  best: {}, sabotaged: {}, seen: {}, chat: [], pending: null, unread: 0, cleared: {}, paid: {}, freeDesign: false, muted: false,
+  best: {}, sabotaged: {}, seen: {}, chat: [], pending: null, unread: 0, cleared: {}, paid: {}, freeDesign: false, rolled: {}, muted: false,
 };
 
 const KEY = 'strut-v2-save';

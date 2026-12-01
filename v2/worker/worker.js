@@ -43,21 +43,23 @@ async function hash(s) {
 }
 async function exists(env, key) { return !!(await env.BUCKET.head(key)); }
 
-// ------------------------------------------------------------------ guards
+// ------------------------------------------------------------------ guards (no KV: its free tier allows only 1,000 writes a day)
 const today = () => new Date().toISOString().slice(0, 10);
-async function spent(env) { return Number((await env.KV.get(`spend:${today()}`)) || 0); }
+const spendKey = () => `v2/_meta/spend-${today()}.txt`;
+async function spent(env) { const o = await env.BUCKET.get(spendKey()); return o ? Number(await o.text()) || 0 : 0; }
+const rate = new Map(); // ip -> { minute, n } (per isolate, approximate)
 async function guard(ctx, cost) {
   const { env, ip } = ctx;
   if ((await spent(env)) + cost > Number(env.DAILY_CAP || 5)) throw fail(429, 'The render budget for today is used up. Try again tomorrow.');
   const minute = Math.floor(Date.now() / 60000);
-  const k = `rate:${ip}:${minute}`;
-  const n = Number((await env.KV.get(k)) || 0);
-  if (n >= Number(env.RATE_PER_MIN || 60)) throw fail(429, 'Slow down, darling. Too many renders this minute.');
-  await env.KV.put(k, String(n + 1), { expirationTtl: 120 });
+  const r = rate.get(ip);
+  const n = r && r.minute === minute ? r.n + 1 : 1;
+  if (n > Number(env.RATE_PER_MIN || 60)) throw fail(429, 'Slow down, darling. Too many renders this minute.');
+  rate.set(ip, { minute, n });
+  if (rate.size > 5000) rate.clear();
 }
 async function addSpend(env, cost) {
-  const k = `spend:${today()}`;
-  await env.KV.put(k, String(((await spent(env)) + cost).toFixed(4)), { expirationTtl: 3 * 86400 });
+  await env.BUCKET.put(spendKey(), String(((await spent(env)) + cost).toFixed(4)));
 }
 
 // ------------------------------------------------------------------ Runware
@@ -71,29 +73,38 @@ async function runware(env, task) {
     const j = await res.json().catch(() => ({}));
     const code = j.errors?.[0]?.code;
     const retry = res.status === 429 || res.status >= 500 || ['serviceOverloaded', 'concurrentRequestLimitExceeded', 'failedToTransferImage'].includes(code);
-    if (retry && attempt < 5) { await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); continue; }
+    if (retry && attempt < 6) { await new Promise((r) => setTimeout(r, Math.min(20000, 1500 * 2 ** attempt))); continue; }
     const d = j.data?.[0];
     if (!res.ok || !d?.imageURL) throw fail(502, `Render failed: ${j.errors?.[0]?.message || res.status}`);
     return d;
   }
 }
 // Runware is slow fetching references from the bucket's public URL (15-20 s) but fast with media IDs
-// (~6 s). Every reference goes in as a media ID, cached in KV as media:<r2 key>.
-async function mediaId(env, key) {
-  const k = `media:${key}`;
-  const hit = await env.KV.get(k);
-  if (hit) return hit;
-  const d = await runwareRaw(env, { taskType: 'mediaStorage', operation: 'upload', media: publicUrl(env, key) });
+// (~6 s). Every reference goes in as a media ID, kept as custom metadata on the image in R2.
+async function mediaId(env, key, fresh = false) {
+  const obj = await env.BUCKET.get(key);
+  if (!obj) throw fail(404, `missing reference ${key}`);
+  if (!fresh && obj.customMetadata?.media) return obj.customMetadata.media;
+  // upload it inline from our own bucket (Runware fetching the public r2.dev URL is slow and rate-limited)
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  const d = await runwareRaw(env, { taskType: 'mediaStorage', operation: 'upload', media: `data:image/webp;base64,${btoa(bin)}` });
   if (!d?.mediaUUID) throw fail(502, 'Could not register a reference image');
-  await env.KV.put(k, d.mediaUUID, { expirationTtl: 30 * 86400 });
+  await env.BUCKET.put(key, bytes, { httpMetadata: obj.httpMetadata, customMetadata: { ...(obj.customMetadata || {}), media: d.mediaUUID } });
   return d.mediaUUID;
 }
 async function runwareRaw(env, task) {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(RUNWARE, { method: 'POST', headers: { authorization: `Bearer ${env.RUNWARE_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify([{ taskUUID: crypto.randomUUID(), ...task }]) });
     const j = await res.json().catch(() => ({}));
-    if ((res.status === 429 || res.status >= 500) && attempt < 4) { await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); continue; }
-    return j.data?.[0];
+    const code = j.errors?.[0]?.code;
+    // Runware sends "too many requests in flight" (credit reservation) as a 400: wait and retry
+    if ((res.status === 429 || res.status >= 500 || ['serviceOverloaded', 'concurrentRequestLimitExceeded', 'failedToTransferImage'].includes(code)) && attempt < 6) {
+      await new Promise((r) => setTimeout(r, Math.min(20000, 1500 * 2 ** attempt))); continue;
+    }
+    if (!j.data?.[0]) throw fail(502, `Runware: ${j.errors?.[0]?.message || res.status}`);
+    return j.data[0];
   }
 }
 
@@ -104,20 +115,18 @@ async function render(ctx, key, task, refKeys = []) {
   const p = (async () => {
     await guard(ctx, 0.003);
     const go = async (fresh) => {
-      if (fresh) await Promise.all(refKeys.map((k) => env.KV.delete(`media:${k}`)));
-      const refs = await Promise.all(refKeys.map((k) => mediaId(env, k)));
+      const refs = await Promise.all(refKeys.map((k) => mediaId(env, k, fresh)));
       return runware(env, { taskType: 'imageInference', model: MODEL, steps: 4, CFGScale: 3.5, outputType: 'URL', outputFormat: 'WEBP', outputQuality: 85, includeCost: true, ...task, ...(refs.length ? { inputs: { referenceImages: refs } } : {}) });
     };
     let d;
-    try { d = await go(false); } catch (e) { if (!refKeys.length) throw e; d = await go(true); } // a cached media ID may have expired
-    // register the result as media now, so the next look step can reference it quickly
-    const reg = runwareRaw(env, { taskType: 'mediaStorage', operation: 'upload', media: d.imageURL })
-      .then((m) => m?.mediaUUID && env.KV.put(`media:${key}`, m.mediaUUID, { expirationTtl: 30 * 86400 })).catch(() => {});
+    try { d = await go(false); } catch (e) { if (!refKeys.length) throw e; d = await go(true); } // a stored media ID may have expired
+    // register the result as media too, so the next look step can reference it quickly
+    const reg = runwareRaw(env, { taskType: 'mediaStorage', operation: 'upload', media: d.imageURL }).then((m) => m?.mediaUUID).catch(() => null);
     let img;
     for (let a = 0; a < 4; a++) { img = await fetch(d.imageURL).catch(() => null); if (img?.ok) break; await new Promise((r) => setTimeout(r, 800 * (a + 1))); }
     if (!img?.ok) throw fail(502, 'Could not download the render');
-    await env.BUCKET.put(key, img.body, { httpMetadata: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' } });
-    await reg;
+    const media = await reg;
+    await env.BUCKET.put(key, await img.arrayBuffer(), { httpMetadata: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' }, customMetadata: media ? { media } : {} });
     await addSpend(env, d.cost ?? 0.002);
     return publicUrl(env, key);
   })();

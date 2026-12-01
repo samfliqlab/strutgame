@@ -30,13 +30,15 @@ if (process.argv.includes('--dry-run')) process.exit(0);
 const metadata = {
   main_module: 'index.js',
   compatibility_date: '2026-11-01',
+  // never drop the RUNWARE_API_KEY secret (set in the dashboard) when redeploying
   keep_bindings: ['secret_text'],
+  keep_secrets: true,
   bindings: [
     { type: 'r2_bucket', name: 'BUCKET', bucket_name: 'strut-looks' },
     { type: 'kv_namespace', name: 'KV', namespace_id: KV_ID },
     { type: 'plain_text', name: 'PUBLIC_BASE', text: PUBLIC_BASE },
     { type: 'plain_text', name: 'DAILY_CAP', text: '5' },
-    { type: 'plain_text', name: 'RATE_PER_MIN', text: '60' },
+    { type: 'plain_text', name: 'RATE_PER_MIN', text: '90' },
   ],
 };
 const form = new FormData();
@@ -48,4 +50,8 @@ const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT
 });
 const j = await res.json();
 console.log(j.success ? `deployed ${SCRIPT}` : JSON.stringify(j.errors));
-process.exit(j.success ? 0 : 1);
+// make sure the Runware key survived the deploy
+const sec = await (await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}/secrets`, { headers: token ? { authorization: `Bearer ${token}` } : {} })).json();
+const hasKey = (sec.result || []).some((x) => x.name === 'RUNWARE_API_KEY');
+console.log(hasKey ? 'RUNWARE_API_KEY secret: present' : 'WARNING: RUNWARE_API_KEY secret is missing. Add it in Cloudflare: Workers > strutgame > Settings > Variables and Secrets');
+process.exit(j.success && hasKey ? 0 : 1);
