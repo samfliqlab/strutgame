@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --config v2/vite.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "render": "node tools/render-images.mjs",
     "optimize": "python3 tools/optimize-images.py",
-    "assets-doc": "node tools/build-assets-md.mjs"
+    "assets-doc": "node tools/build-assets-md.mjs",
+    "dev:v2": "vite --config v2/vite.config.ts",
+    "test:v2": "node v2/content/balance.test.mjs",
+    "v2:worker": "node tools/v2/deploy-worker.mjs",
+    "v2:assets": "node tools/v2/gen-assets.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",

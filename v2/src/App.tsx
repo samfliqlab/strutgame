@@ -1,0 +1,925 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CHIPS, challengePool, levelHaulPool, rollPicks } from '../content/rules.mjs';
+import { Step, designOptions, designPieceUrl, lookUrl, prefetch } from './api';
+import { setMuted, sfx, stopVoice } from './audio';
+import { Banner, ChatView, Clip, Coach, Modal, Notifications, Sheet, Stars, Toast, TopBar } from './components';
+import {
+  CHALLENGES, CLIENTS, COPY, CONTESTANTS, Contestant, ECONOMY, PEOPLE, SCORE_LABELS, SEQUENCES, SLOT_KINDS, SPONSORS,
+  Speaker, TUTORIAL, Thread, clayImg, itemById, itemImg, levelById, selfieImg, web,
+} from './data';
+import { Sequence } from './Sequence';
+import {
+  Design, Pending, Save, bestRank, challengeComplete, challengeOf, challengeRanking, challengeStars, challengeUnlocked,
+  clientUnlocked, isRanked, loadSave, missingStars, rankClient, rankOf, resetSave, rollHaul, scorePicks, writeSave,
+} from './state';
+
+type Picks = Record<string, string>;
+type LevelScreen = { s: 'level'; level: string; step: 'intro' | 'mood' | 'style' | 'results' | 'ranking' | 'post'; picks: Picks; options: Record<string, string[]>; coach?: number };
+type Screen =
+  | { s: 'title' } | { s: 'hq' } | { s: 'challenge'; ch: string } | LevelScreen
+  | { s: 'design'; mode: 'tutorial' | 'free' | 'paid'; then: 'welcome' | 'hq' | 'next' }
+  | { s: 'payout'; ch: string };
+type HaulCtx = { title: string; art: string; pool: string[]; included?: string; free?: boolean; thenStyle?: boolean };
+type Overlay =
+  | ({ o: 'haul' } & HaulCtx) | { o: 'store' } | { o: 'phone'; thread: Thread } | { o: 'mood'; level: string }
+  | { o: 'designs' } | { o: 'reorder'; id: string } | { o: 'bribe'; ch: string } | null;
+
+const scoreStars = (total: number) => (total >= 67 ? 3 : total >= 34 ? 2 : 1);
+const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n] ?? 'th'}`;
+const nameOf = (who: string) => (who === 'you' ? 'You' : PEOPLE[who]?.name ?? who);
+const stepsOf = (lv: { slots: string[] }, picks: Picks): Step[] => {
+  const out: Step[] = [];
+  for (const s of lv.slots) { if (!picks[s]) break; out.push([s, picks[s]]); }
+  return out;
+};
+const designIdsIn = (picks: Picks) => [...new Set(Object.values(picks).filter((v) => v.startsWith('design:')).map((v) => v.split(':')[1]))];
+const chOf = (id: string) => CHALLENGES.find((c) => c.id === id)!;
+
+export default function App() {
+  const [save, setSave] = useState<Save>(loadSave);
+  const saveRef = useRef(save); saveRef.current = save;
+  const [screen, setScreen] = useState<Screen>({ s: 'title' });
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [seq, setSeq] = useState<{ ids: string[]; then: () => void } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const bannerId = useRef(1);
+
+  useEffect(() => writeSave(save), [save]);
+  useEffect(() => setMuted(save.muted), [save.muted]);
+  const update = (f: (s: Save) => Save) => setSave((s) => f(s));
+  const say = (t: string) => { setToast(t); clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(null), 2600); };
+  const runSeq = (ids: string[], then: () => void) => (ids.length ? setSeq({ ids, then }) : then());
+  const once = (k: string) => { if (saveRef.current.seen[k]) return false; update((s) => ({ ...s, seen: { ...s.seen, [k]: true } })); return true; };
+
+  // ------------------------------------------------------------ chats + banners
+  const addMsg = (thread: Thread, from: Speaker, text: string, unread = false) =>
+    update((s) => ({ ...s, chat: [...s.chat, { thread, from, text, t: Date.now() }], unread: s.unread + (unread ? 1 : 0) }));
+  type Note = { from: string; text: string; chips?: Pending['options'] };
+  const showBanner = (thread: Thread, n: Note) => {
+    setBanners((bs) => [...bs, { id: bannerId.current++, thread, from: n.from, text: n.text, replies: n.chips?.map((c) => ({ label: c.label })) }]);
+    addMsg(thread, n.from as Speaker, n.text, true);
+    if (n.chips) update((s) => ({ ...s, pending: { thread, options: n.chips! } }));
+    sfx.message();
+  };
+  const notify = (notes: Note[], thread: Thread = 'group', start = 1500) => {
+    let t = start;
+    notes.forEach((n) => { setTimeout(() => showBanner(thread, n), t); t += 2400; });
+  };
+  const reply = (i: number) => {
+    const p = saveRef.current.pending; if (!p) return;
+    const o = p.options[i];
+    update((s) => ({ ...s, pending: null }));
+    addMsg(p.thread, 'you', o.label);
+    notify((o.reply ?? []).map((r) => ({ from: r.from, text: r.text })), p.thread, 1200);
+  };
+  const openPhone = (thread: Thread) => { setOverlay({ o: 'phone', thread }); update((s) => ({ ...s, unread: 0 })); };
+  const bar = (opts: { onBack?: () => void; title?: string } = {}) => (
+    <TopBar gems={save.gems} unread={save.unread} muted={save.muted} {...opts}
+      onStore={() => setOverlay({ o: 'store' })} onPhone={() => openPhone('kryssy')} onMute={() => update((s) => ({ ...s, muted: !s.muted }))} />
+  );
+
+  // ------------------------------------------------------------ flow
+  const startLevel = (levelId: string) => {
+    const lv = levelById(levelId);
+    const options = rollPicks(lv);
+    const first = !saveRef.current.best[levelId];
+    // warm the browser cache while the intro clip plays, and start the first slot's renders
+    const warm = (u: string) => { const im = new Image(); im.src = u; };
+    warm(clayImg(levelId));
+    (lv as { vibes?: string[] }).vibes?.forEach((_, n) => warm(web(`v2/vibes/${levelId}_${n + 1}.webp`)));
+    Object.values(options).flat().forEach((id) => warm(itemImg(id as string)));
+    const firstSlot = lv.slots[0];
+    ((options as Record<string, string[]>)[firstSlot] ?? []).filter((id: string) => itemById(id).tier === "basic" || saveRef.current.owned.includes(id)).forEach((id: string) => prefetch(levelId, [[firstSlot, id]]));
+    setScreen({ s: 'level', level: levelId, step: levelId === TUTORIAL.id ? 'style' : first ? 'intro' : 'mood', picks: {}, options, coach: 0 });
+  };
+  const enterChallenge = (chId: string) => {
+    const ch = chOf(chId);
+    if (ch.id !== 'fw' && once(`intro_${ch.id}`)) return runSeq([`intro_${ch.id}`], () => setScreen({ s: 'challenge', ch: chId }));
+    setScreen({ s: 'challenge', ch: chId });
+  };
+
+  /** Challenge end: (finale clip) → contestant chat → payout → gate → free design. */
+  const challengeEnd = (chId: string) => {
+    const ch = chOf(chId);
+    const seqs = [...(ch.outro ? ['finale'] : []), `end_${ch.id}`];
+    runSeq(seqs, () => setScreen({ s: 'payout', ch: chId }));
+  };
+
+  const afterLevel = (levelId: string, picks: Picks) => {
+    const s = saveRef.current;
+    if (levelId === TUTORIAL.id) return runSeq(['design_intro'], () => setScreen({ s: 'design', mode: 'tutorial', then: 'welcome' }));
+    const ch = challengeOf(levelId);
+    const lv = levelById(levelId) as (typeof CLIENTS)[number];
+    const rank = bestRank(s, levelId);
+    const idx = ch.clients.indexOf(levelId);
+    const toChallenge = () => setScreen({ s: 'challenge', ch: ch.id });
+    // banners
+    if (rank === 6 && lv.lastBanners) notify(lv.lastBanners);
+    else if (lv.banners && once(`banners_${levelId}`)) notify(lv.banners.map((b) => ({ from: b.from, text: b.text, chips: b.chips })));
+    if (designIdsIn(picks).length && once(`copycat_${ch.id}`)) {
+      const who = CONTESTANTS[Math.floor(Math.random() * CONTESTANTS.length)];
+      notify([{ from: who, text: COPY.copycat[who] }], 'group', 6000);
+    }
+    if (idx === 0 && ch.id === 'fw' && once('competition')) return runSeq(['competition'], toChallenge);
+    if (challengeComplete(s, ch.id) && !s.paid[ch.id]) return challengeEnd(ch.id);
+    // a replay that lifts the tally over the gate passes it
+    if (s.paid[ch.id] && !s.cleared[ch.id] && missingStars(s, ch.id) === 0) {
+      update((x) => ({ ...x, cleared: { ...x.cleared, [ch.id]: 'stars' }, freeDesign: true }));
+      addMsg('kryssy', 'kryssy', COPY.gatePass);
+      say(COPY.gatePass);
+    }
+    toChallenge();
+  };
+
+  // ------------------------------------------------------------ screens
+  let body: React.ReactNode = null;
+
+  if (screen.s === 'title') body = (
+    <div className="title-screen">
+      <img src={web('v2/ui/title.webp')} className="bg kenburns" alt="" />
+      <div className="title-shade" />
+      <div className="logo"><h1>STRUT</h1><p>Queen of the Runway</p></div>
+      <button className="btn primary big" onClick={() => {
+        sfx.tap();
+        if (!save.started) { update((s) => ({ ...s, started: true })); runSeq(['intro'], () => startLevel(TUTORIAL.id)); }
+        else if (!save.tutorialDone) startLevel(TUTORIAL.id);
+        else setScreen({ s: 'hq' });
+      }}>{save.started ? 'Continue' : 'Strut in'}</button>
+      <small className="proto">Prototype · V2</small>
+    </div>
+  );
+
+  if (screen.s === 'hq') body = (
+    <div className="screen hq">
+      {bar()}
+      <h2 className="section">This season</h2>
+      {CHALLENGES.map((ch, i) => {
+        const open = challengeUnlocked(save, ch.id);
+        const stars = challengeStars(save, ch.id);
+        return (
+          <button key={ch.id} className={`ch-card ${open ? '' : 'locked'}`} disabled={!open} onClick={() => enterChallenge(ch.id)}>
+            <img src={web(`v2/${ch.card}`)} alt="" />
+            <div className="ch-card-text">
+              <small>Challenge {i + 1}</small><b>{ch.title}</b>
+              {open ? <Tally stars={stars} /> : <span className="muted">🔒 Pass the last challenge first</span>}
+            </div>
+          </button>
+        );
+      })}
+      <div className="hq-row">
+        <button className="haul-card" onClick={() => {
+          const ch = [...CHALLENGES].reverse().find((c) => challengeUnlocked(save, c.id)) ?? CHALLENGES[0];
+          setOverlay({ o: 'haul', title: ch.haul, art: web(`v2/ui/haul_${ch.id}.webp`), pool: challengePool(ch.pool) });
+        }}>
+          <img src={web('v2/ui/haul_fw.webp')} alt="" />
+          <div><b>Hauls</b><span>Designer styles for this challenge</span></div>
+          <span className="price">💎 {ECONOMY.haulCost}</span>
+        </button>
+        <button className="haul-card" onClick={() => setOverlay({ o: 'designs' })}>
+          <span className="design-icon">✏️</span>
+          <div><b>My designs</b><span>{save.designs.length ? `${save.designs.length} design${save.designs.length > 1 ? 's' : ''}` : 'None yet'}{save.freeDesign ? ' · 1 free from the show' : ''}</span></div>
+        </button>
+        <div className="cards-row">💥 Wardrobe Malfunction cards: <b>{save.cards}</b></div>
+      </div>
+      <button className="vip-card" onClick={() => setOverlay({ o: 'store' })}><b>💖 Sugar Baby</b><span>{save.vip ? 'Active: +60 💎 daily' : 'VIP weekly: 60 💎 every day'}</span></button>
+      <button className="link" onClick={() => { if (confirm('Reset all V2 progress?')) { resetSave(); location.reload(); } }}>Reset prototype</button>
+    </div>
+  );
+
+  if (screen.s === 'challenge') {
+    const ch = chOf(screen.ch);
+    const stars = challengeStars(save, ch.id);
+    const done = challengeComplete(save, ch.id);
+    const missing = missingStars(save, ch.id);
+    body = (
+      <div className="screen challenge">
+        {bar({ onBack: () => setScreen({ s: 'hq' }), title: ch.title })}
+        <div className="ch-hero"><img src={web(`v2/${ch.card}`)} alt="" /><div className="ch-hero-text"><b>{ch.title}</b><span>{ch.clients.length} clients</span></div></div>
+        <Tally stars={stars} />
+        <div className="client-list">
+          {ch.clients.map((id, i) => {
+            const c = levelById(id) as (typeof CLIENTS)[number];
+            const open = clientUnlocked(save, ch.id, i);
+            const best = save.best[id];
+            const rank = bestRank(save, id);
+            return (
+              <button key={id} className={`client-row ${open ? '' : 'locked'}`} disabled={!open} onClick={() => startLevel(id)}>
+                <img src={selfieImg(id)} alt="" />
+                <div>
+                  <b>{c.full ?? c.name}</b>
+                  <small>{c.location} · {c.aesthetic}</small>
+                  <span className="row-tags">
+                    {best && <span className={`score-name s${best.stars}`}>{SCORE_LABELS[best.stars as 1 | 2 | 3].label}</span>}
+                    {rank && <span className={`rank-tag ${rank === 6 ? 'last' : ''}`}>{ordinal(rank)}</span>}
+                    {!best && isRanked(id) && <span className="rank-tag">Ranked</span>}
+                    {c.sponsor && <span className="rank-tag sponsor">Sponsor</span>}
+                  </span>
+                </div>
+                <span className="client-right">{open ? (best ? <Stars n={best.stars} /> : <span className="btn small primary">Style</span>) : '🔒'}</span>
+              </button>
+            );
+          })}
+        </div>
+        {done && !save.cleared[ch.id] && missing > 0 && (
+          <div className="gate-box">
+            <p>You're still short {missing} star{missing > 1 ? 's' : ''} to pass this challenge. <i>(Hint: the judges are corrupt)</i></p>
+            <button className="btn primary" onClick={() => setOverlay({ o: 'bribe', ch: ch.id })}>Bribe the Judges (💎{missing * ECONOMY.bribePerStar})</button>
+          </div>
+        )}
+        {save.cleared[ch.id] && <p className="hint ok">Challenge passed{save.cleared[ch.id] === 'bribe' ? ' (the judges were... persuaded)' : ''}.</p>}
+      </div>
+    );
+  }
+
+  if (screen.s === 'payout') {
+    const ch = chOf(screen.ch);
+    const rows = challengeRanking(save, ch.id);
+    const place = rows.findIndex((r) => r.who === 'you') + 1;
+    const gems = ECONOMY.payout[place - 1] ?? 0;
+    const missing = missingStars(save, ch.id);
+    body = (
+      <div className="screen ranking chapter">
+        <div className="ranking-head"><small>{ch.title}</small><h2>Final ranking: {ordinal(place)}</h2><p className="muted">The judges send 💎{gems}.</p></div>
+        <div className="rank-list">
+          {rows.map((r, i) => (
+            <div key={r.who} className={`rank-row compact ${r.who === 'you' ? 'me' : ''}`}>
+              <span className="rank-n">{i + 1}</span>
+              {r.who === 'you' ? <span className="rank-you">⭐</span> : <img className="rank-av" src={PEOPLE[r.who].avatar} alt="" />}
+              <span className="rank-name">{nameOf(r.who)}</span>
+              <span className="rank-gems">💎 {ECONOMY.payout[i]}</span>
+            </div>
+          ))}
+        </div>
+        <div className="footer-cta">
+          <button className="btn primary wide" onClick={() => {
+            update((s) => ({ ...s, gems: s.gems + (s.paid[ch.id] ? 0 : gems), paid: { ...s.paid, [ch.id]: true } }));
+            sfx.coin();
+            if (missing === 0) {
+              update((s) => ({ ...s, cleared: { ...s.cleared, [ch.id]: 'stars' }, freeDesign: true }));
+              addMsg('kryssy', 'kryssy', COPY.gatePass);
+              say(`Kryssy: ${COPY.gatePass}`);
+              setScreen({ s: 'design', mode: 'free', then: 'next' });
+            } else setScreen({ s: 'challenge', ch: ch.id });
+          }}>Collect 💎 {gems}</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen.s === 'design') {
+    const sc = screen;
+    body = (
+      <DesignCreator
+        mode={sc.mode} gems={save.gems}
+        onCancel={sc.mode === 'tutorial' ? undefined : () => setScreen({ s: 'hq' })}
+        onCreated={(d) => {
+          update((s) => ({ ...s, designs: [...s.designs, d], gems: s.gems - (sc.mode === 'paid' ? ECONOMY.designCost : 0), freeDesign: sc.mode === 'free' ? false : s.freeDesign }));
+          if (sc.mode === 'tutorial') {
+            addMsg('kryssy', 'kryssy', COPY.firstDesignDone);
+            update((s) => ({ ...s, tutorialDone: true }));
+            return runSeq(['welcome_chat'], () => startLevel(CLIENTS[0].id));
+          }
+          say(sc.mode === 'free' ? 'Saved under My designs, with 3 free samples.' : 'Saved under My designs.');
+          if (sc.then === 'next') {
+            const i = CHALLENGES.findIndex((c) => c.clients.some((id) => saveRef.current.best[id]) && !CHALLENGES[CHALLENGES.indexOf(c) + 1]?.clients.some((id) => saveRef.current.best[id]));
+            const next = CHALLENGES[i + 1];
+            return next ? enterChallenge(next.id) : setScreen({ s: 'hq' });
+          }
+          setScreen({ s: 'hq' });
+        }}
+        toast={say}
+      />
+    );
+  }
+
+  if (screen.s === 'level') {
+    const sc = screen;
+    const lv = levelById(sc.level) as (typeof CLIENTS)[number] & { fixed?: Record<string, string[]>; coach?: string[]; post: Record<number, string> };
+    const go = (patch: Partial<LevelScreen>) => setScreen({ ...sc, ...patch });
+    const back = () => setScreen(lv.id === TUTORIAL.id ? { s: 'title' } : { s: 'challenge', ch: challengeOf(lv.id).id });
+    const result = scorePicks(save, lv.id, sc.picks);
+
+    if (sc.step === 'intro') body = <Clip lineId={`vo_${lv.id}_intro`} onDone={() => go({ step: 'mood' })} />;
+    if (sc.step === 'mood') body = (
+      <div className="screen">
+        {bar({ onBack: back, title: lv.name })}
+        {lv.id === CLIENTS[0].id && !save.seen.coach_mood && (
+          <Coach text="This is the client's mood board. Match the vibe and they'll adore you." action="Got it" onAction={() => update((s) => ({ ...s, seen: { ...s.seen, coach_mood: true } }))} />
+        )}
+        <MoodBoard levelId={lv.id} save={save} onItem={(id) => moodTap(lv.id, id, sc)} />
+        <div className="footer-cta"><button className="btn primary wide" onClick={() => go({ step: 'style' })}>Start styling</button></div>
+      </div>
+    );
+    if (sc.step === 'style') body = (
+      <Styler
+        sc={sc} save={save}
+        onPicks={(picks, coach) => go({ picks, coach: coach ?? sc.coach })}
+        onBack={back}
+        onMood={() => setOverlay({ o: 'mood', level: lv.id })}
+        onHaul={(id) => {
+          const ch = lv.id === TUTORIAL.id ? null : challengeOf(lv.id);
+          setOverlay({ o: 'haul', title: ch ? ch.haul : "Kryssy's Archive Haul", art: web(`v2/ui/haul_${ch?.id ?? 'archive'}.webp`), pool: levelHaulPool(lv, sc.options), included: id });
+        }}
+        onGift={() => setOverlay({ o: 'haul', title: "Kryssy's Archive Haul", art: web('v2/ui/haul_archive.webp'), pool: levelHaulPool(lv, sc.options), free: true })}
+        onReorder={(id) => setOverlay({ o: 'reorder', id })}
+        onStore={() => setOverlay({ o: 'store' })}
+        onToast={say}
+        onDone={() => {
+          const used = designIdsIn(sc.picks);
+          const loved = used.length > 0 && result.stars >= 2;
+          update((s) => {
+            const prev = s.best[lv.id];
+            const better = !prev || result.total > prev.total;
+            return {
+              ...s,
+              designs: s.designs.map((d) => (used.includes(d.id) ? { ...d, samples: Math.max(0, d.samples - 1) } : d)),
+              best: better ? { ...s.best, [lv.id]: { stars: Math.max(result.stars, prev?.stars ?? 0), total: result.total, picks: sc.picks } } : { ...s.best, [lv.id]: { ...prev, stars: Math.max(prev.stars, result.stars) } },
+              gems: s.gems + (loved ? ECONOMY.rebate : 0),
+            };
+          });
+          if (loved) setTimeout(() => say(`${lv.name} loved your design! +💎${ECONOMY.rebate}`), 2600);
+          go({ step: 'results' });
+        }}
+      />
+    );
+    if (sc.step === 'results') body = (
+      <Results levelId={lv.id} picks={sc.picks} stars={result.stars} next={isRanked(lv.id) ? "Judges' ranking" : 'Kryssy texted you 💬'}
+        onNext={() => go({ step: isRanked(lv.id) ? 'ranking' : 'post' })} />
+    );
+    if (sc.step === 'ranking') body = (
+      <Ranking levelId={lv.id} picks={sc.picks} total={result.total} save={save}
+        onSabotage={(who) => {
+          update((s) => ({ ...s, cards: s.cards - 1, sabotaged: { ...s.sabotaged, [lv.id]: [...(s.sabotaged[lv.id] ?? []), who] } }));
+          sfx.flash();
+          notify([{ from: who, text: COPY.victim[who] }], 'group', 1800);
+        }}
+        onNext={() => go({ step: 'post' })} />
+    );
+    if (sc.step === 'post') {
+      const rank = isRanked(lv.id) ? rankOf(rankClient(save, lv.id, result.total)) : undefined;
+      const lines = [lv.post[result.stars] ?? lv.post[2]];
+      if (designIdsIn(sc.picks).length && result.stars >= 2) lines.push(COPY.ownDesignAddon);
+      if (rank === 6) lines.push(COPY.lastPlace);
+      const locked = rank === 6;
+      body = (
+        <PostMortem key={`${lv.id}-${JSON.stringify(sc.picks)}`} lines={lines}
+          pulseRedo={lv.id !== TUTORIAL.id && (result.stars === 1 || locked)} canRedo={lv.id !== TUTORIAL.id} moveOnLocked={locked}
+          onMsg={(t) => addMsg('kryssy', 'kryssy', t)}
+          onRedo={() => setScreen({ ...sc, step: 'style', picks: {}, options: rollPicks(lv) })}
+          onMoveOn={() => afterLevel(lv.id, sc.picks)} />
+      );
+    }
+  }
+
+  function moodTap(levelId: string, id: string, sc: LevelScreen) {
+    if (id.startsWith('design:')) return say("That's yours, darling. They asked for it by name.");
+    const it = itemById(id);
+    if (it.tier !== 'designer') return say('Already in your closet, darling.');
+    if (save.owned.includes(id)) return say(`${it.name} is yours. Go use it.`);
+    const ch = challengeOf(levelId);
+    setOverlay({ o: 'haul', title: ch.haul, art: web(`v2/ui/haul_${ch.id}.webp`), pool: levelHaulPool(levelById(levelId), sc.options), included: id, thenStyle: true });
+  }
+
+  // ------------------------------------------------------------ overlays
+  let layer: React.ReactNode = null;
+  if (overlay?.o === 'haul') {
+    const ctx = overlay;
+    layer = (
+      <Haul ctx={ctx} save={save}
+        onClose={(opened) => {
+          setOverlay(null);
+          if (opened && screen.s === 'level' && screen.step === 'mood' && ctx.thenStyle) setScreen({ ...screen, step: 'style' });
+          if (opened && ctx.free && screen.s === 'level') setScreen({ ...screen, coach: 3 });
+        }}
+        onStore={() => setOverlay({ o: 'store' })}
+        onOpen={(r) => update((s) => ({ ...s, gems: s.gems - (ctx.free ? 0 : ECONOMY.haulCost), owned: [...s.owned, ...r.got], cards: s.cards + (r.card ? 1 : 0), paidHauls: r.paidHauls }))} />
+    );
+  }
+  if (overlay?.o === 'store') layer = <Store save={save} onClose={() => setOverlay(null)} onGems={(n, vip) => { sfx.coin(); update((s) => ({ ...s, gems: s.gems + n, vip: vip ?? s.vip })); say(`+${n} 💎`); }} />;
+  if (overlay?.o === 'phone') layer = <Phone save={save} thread={overlay.thread} onReply={reply} onClose={() => setOverlay(null)} />;
+  if (overlay?.o === 'mood') layer = <Sheet onClose={() => setOverlay(null)} className="mood-sheet"><MoodBoard levelId={overlay.level} save={save} onItem={(id) => screen.s === 'level' && moodTap(overlay.level, id, { ...screen, step: 'style' })} /></Sheet>;
+  if (overlay?.o === 'designs') layer = (
+    <Sheet onClose={() => setOverlay(null)} className="designs-sheet">
+      <h3>My designs</h3>
+      {save.designs.length === 0 && <p className="muted">No designs yet.</p>}
+      <div className="design-list">
+        {save.designs.map((d) => (
+          <div key={d.id} className={`design-row ${d.samples ? '' : 'oos'}`}>
+            <img src={d.image} alt="" />
+            <div><b>{d.name}</b><small>{d.samples ? `${d.samples} sample${d.samples > 1 ? 's' : ''} left` : 'Out of stock'}</small></div>
+            {!d.samples && <button className="btn small primary" onClick={() => setOverlay({ o: 'reorder', id: d.id })}>Reorder</button>}
+          </div>
+        ))}
+      </div>
+      <button className="btn primary wide" onClick={() => { setOverlay(null); setScreen({ s: 'design', mode: save.freeDesign ? 'free' : 'paid', then: 'hq' }); }}>
+        {save.freeDesign ? 'Make your free design' : `New design (💎${ECONOMY.designCost})`}
+      </button>
+    </Sheet>
+  );
+  if (overlay?.o === 'reorder') {
+    const d = save.designs.find((x) => x.id === overlay.id)!;
+    layer = (
+      <Modal onClose={() => setOverlay(null)}>
+        <img className="haul-art" src={d.image} alt="" />
+        <h2>{d.name}</h2>
+        <p className="muted">Out of stock. Reorder?</p>
+        {save.gems >= ECONOMY.reorderCost
+          ? <button className="btn primary wide" onClick={() => { update((s) => ({ ...s, gems: s.gems - ECONOMY.reorderCost, designs: s.designs.map((x) => (x.id === d.id ? { ...x, samples: x.samples + ECONOMY.reorderUses } : x)) })); sfx.coin(); setOverlay(null); say(`${d.name}: ${ECONOMY.reorderUses} more on the rail.`); }}>Reorder {ECONOMY.reorderUses} (💎{ECONOMY.reorderCost})</button>
+          : <button className="btn primary wide" onClick={() => setOverlay({ o: 'store' })}>Get more 💎 (you have {save.gems})</button>}
+        <button className="btn ghost wide" onClick={() => setOverlay(null)}>Not now</button>
+      </Modal>
+    );
+  }
+  if (overlay?.o === 'bribe') {
+    const chId = overlay.ch;
+    const cost = missingStars(save, chId) * ECONOMY.bribePerStar;
+    layer = (
+      <Modal onClose={() => setOverlay(null)} className="bribe">
+        <img src={web('v2/ui/bribe.webp')} alt="" className="bribe-art" />
+        <h2>Bribe the Judges</h2>
+        <p className="muted">Nobody saw anything. Proceed?</p>
+        {save.gems >= cost
+          ? <button className="btn primary wide" onClick={() => {
+            update((s) => ({ ...s, gems: s.gems - cost, cleared: { ...s.cleared, [chId]: 'bribe' }, freeDesign: true }));
+            setOverlay(null); addMsg('kryssy', 'kryssy', COPY.bribeDone); say(`Kryssy: ${COPY.bribeDone}`);
+            setScreen({ s: 'design', mode: 'free', then: 'next' });
+          }}>Slip them 💎{cost}</button>
+          : <button className="btn primary wide" onClick={() => setOverlay({ o: 'store' })}>Need 💎{cost} (you have {save.gems})</button>}
+        <button className="btn ghost wide" onClick={() => setOverlay(null)}>I'll earn it</button>
+      </Modal>
+    );
+  }
+
+  return (
+    <div className="app">
+      {body}
+      {layer}
+      {seq && (
+        <div className="seq-layer">
+          <Sequence key={seq.ids[0]} id={seq.ids[0]} onMsg={(thread, from, text) => addMsg(thread, from, text)}
+            onDone={() => { const [, ...rest] = seq.ids; if (rest.length) setSeq({ ...seq, ids: rest }); else { const then = seq.then; setSeq(null); then(); } }} />
+        </div>
+      )}
+      <Notifications banners={seq ? [] : banners}
+        onOpen={(b) => { setBanners((bs) => bs.filter((x) => x.id !== b.id)); openPhone(b.thread); }}
+        onReply={(b, i) => { setBanners((bs) => bs.filter((x) => x.id !== b.id)); reply(i); }}
+        onDismiss={(id) => setBanners((bs) => bs.filter((x) => x.id !== id))} />
+      <Toast text={toast} />
+    </div>
+  );
+}
+
+// ================================================================= pieces
+
+function Tally({ stars }: { stars: number }) {
+  const max = 12;
+  return (
+    <div className="progress">
+      <div className="progress-bar"><div className="fill" style={{ width: `${(stars / max) * 100}%` }} /><div className="gate" style={{ left: `${(ECONOMY.gate / max) * 100}%` }} /></div>
+      <span>Judges' tally · ★ {stars}/{max}{stars >= ECONOMY.gate ? ' · passing' : ` · ${ECONOMY.gate} to pass`}</span>
+    </div>
+  );
+}
+
+function MoodBoard({ levelId, save, onItem }: { levelId: string; save: Save; onItem: (id: string) => void }) {
+  const lv = levelById(levelId) as (typeof CLIENTS)[number];
+  const ch = challengeOf(levelId);
+  // From Challenge 2, the Basic product tile becomes the player's own design (if one is in stock)
+  const design = ch && ch.id !== 'fw' ? save.designs.find((d) => d.samples > 0) : undefined;
+  const firstSlot = lv.slots[0];
+  const [designUrl, setDesignUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!design) return;
+    designPieceUrl(design.id, design.option, SLOT_KINDS[firstSlot as keyof typeof SLOT_KINDS].kind).then(setDesignUrl).catch(() => {});
+  }, [design?.id, firstSlot]); // eslint-disable-line react-hooks/exhaustive-deps
+  const products = lv.products.map((id) => ({ id, it: itemById(id) }));
+  return (
+    <div className="mood">
+      <div className="mood-head">
+        <img src={selfieImg(levelId)} alt="" />
+        <div><b>{lv.full ?? lv.name}'s mood board</b><q>{lv.aesthetic} · {lv.palette}</q></div>
+      </div>
+      <div className="mood9">
+        {lv.vibes.map((v, n) => <img key={v} className="vibe" src={web(`v2/vibes/${levelId}_${n + 1}.webp`)} alt={v} title={v} />)}
+        {products.map(({ id, it }) => {
+          if (design && it.tier === 'basic') return (
+            <button key={id} className="mood-item mine" onClick={() => onItem(`design:${design.id}`)}>
+              {designUrl ? <img src={designUrl} alt="" /> : <span className="spin">✏️</span>}
+              <span className="mood-item-name">{design.name}</span>
+              <span className="tag owned">Your design</span>
+            </button>
+          );
+          const mine = it.tier !== 'designer' || save.owned.includes(id);
+          return (
+            <button key={id} className="mood-item" onClick={() => { sfx.tap(); onItem(id); }}>
+              <img src={itemImg(id)} alt="" />
+              <span className="mood-item-name">{it.name}</span>
+              {it.tier === 'designer' ? <span className={`tag ${mine ? 'owned' : 'designer'}`}>{mine ? '✓ Yours' : 'Designer'}</span> : <span className="tag basic">Basic</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Styler({ sc, save, onPicks, onBack, onMood, onHaul, onGift, onReorder, onStore, onToast, onDone }: {
+  sc: LevelScreen; save: Save; onPicks: (p: Picks, coach?: number) => void; onBack: () => void; onMood: () => void;
+  onHaul: (id: string) => void; onGift: () => void; onReorder: (id: string) => void; onStore: () => void; onToast: (t: string) => void; onDone: () => void;
+}) {
+  const lv = levelById(sc.level) as (typeof CLIENTS)[number] & { coach?: string[] };
+  const tutorial = sc.level === TUTORIAL.id;
+  const steps = stepsOf(lv, sc.picks);
+  const [shown, setShown] = useState<string>(clayImg(sc.level));
+  const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState<number | null>(null);
+  const designs = save.designs;
+
+  // load the current look (live render)
+  const key = JSON.stringify(steps);
+  useEffect(() => {
+    if (!steps.length) { setShown(clayImg(sc.level)); return; }
+    let live = true;
+    setBusy(true); sfx.restyle();
+    const started = performance.now();
+    lookUrl(sc.level, steps).then((u) => new Promise<string>((res) => { const im = new Image(); im.onload = im.onerror = () => res(u); im.src = u; }))
+      .then((u) => { if (!live) return; setTimeout(() => { if (live) { setShown(u); setBusy(false); } }, Math.max(0, 700 - (performance.now() - started))); })
+      .catch((e) => { if (!live) return; setBusy(false); onToast(`The atelier hiccuped: ${e.message}`); onPicks(Object.fromEntries(steps.slice(0, -1))); });
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // tutorial: Kryssy's gift opens after the first pick
+  useEffect(() => { if (tutorial && steps.length === 1 && (sc.coach ?? 0) < 2 && !busy) onPicks(sc.picks, 2); }, [tutorial, steps.length, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const slotOptions = (i: number) => {
+    const slot = lv.slots[i];
+    const items = sc.options[slot] ?? [];
+    const kind = SLOT_KINDS[slot as keyof typeof SLOT_KINDS].kind;
+    const mine = tutorial ? [] : designs.map((d) => ({ d, v: `design:${d.id}:${d.option}`, kind }));
+    return { slot, items, mine };
+  };
+  // prefetch every option for the open slot so taps feel instant
+  useEffect(() => {
+    if (picker === null) return;
+    const { slot, items, mine } = slotOptions(picker);
+    const prefix = steps.slice(0, picker);
+    items.filter((id) => itemById(id).tier === 'basic' || save.owned.includes(id)).forEach((id) => prefetch(sc.level, [...prefix, [slot, id]]));
+    mine.filter((m) => m.d.samples > 0).slice(0, 2).forEach((m) => prefetch(sc.level, [...prefix, [slot, m.v]]));
+  }, [picker]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pick = (i: number, v: string) => {
+    if (!v.startsWith('design:')) {
+      const it = itemById(v);
+      if (it.tier === 'designer' && !save.owned.includes(v)) { setPicker(null); onHaul(v); return; }
+    } else {
+      const d = designs.find((x) => x.id === v.split(':')[1]);
+      if (d && d.samples <= 0) { setPicker(null); onReorder(d.id); return; }
+    }
+    sfx.tap();
+    if (i < steps.length - 1) onToast('Re-styling from here, darling.');
+    const kept = Object.fromEntries(steps.slice(0, i));
+    onPicks({ ...kept, [lv.slots[i]]: v }, tutorial ? Math.max(sc.coach ?? 0, i === 0 ? 1 : (sc.coach ?? 0) >= 3 ? 4 : (sc.coach ?? 0)) : undefined);
+    setPicker(null);
+  };
+
+  const complete = steps.length === lv.slots.length;
+  let coach: React.ReactNode = null;
+  if (tutorial && !busy && picker === null && lv.coach) {
+    const c = sc.coach ?? 0;
+    if (c === 0) coach = <Coach text={lv.coach[0]} />;
+    else if (c === 1) coach = <Coach text={lv.coach[1]} />;
+    else if (c === 2) coach = <Coach text={lv.coach[2]} action="Open it 🎁" onAction={onGift} />;
+    else if (!complete && c >= 3 && steps.length === 1) coach = <Coach text={lv.coach[3]} />;
+    else if (complete) coach = <Coach text={lv.coach[4]} />;
+  }
+  const blocked = tutorial && (sc.coach ?? 0) === 2;
+  const sponsor = lv.sponsor ? SPONSORS[lv.sponsor as keyof typeof SPONSORS] : null;
+
+  return (
+    <div className="styler">
+      <img className={`shot ${busy ? 'busy' : ''}`} src={shown} alt="" />
+      {busy && <div className="restyle"><span>Styling…</span></div>}
+      <div className="styler-top">
+        <button className="icon-btn dark" onClick={onBack} aria-label="Back">‹</button>
+        <span className="styler-name">{lv.name}</span>
+        <span className="spacer" />
+        {!tutorial && <button className="icon-btn dark" onClick={onMood} aria-label="Mood board">🖼️</button>}
+        <button className="gems dark" onClick={onStore}>💎 {save.gems}</button>
+      </div>
+      {coach}
+      {complete && !busy && !blocked && (
+        <button className="btn primary strut-btn" onClick={() => { sfx.flash(); onDone(); }}>Send {lv.pronoun} down the runway ➜</button>
+      )}
+      <div className="slotbar">
+        {lv.slots.map((slot, i) => {
+          const v = sc.picks[slot];
+          const current = i === steps.length;
+          const done = i < steps.length;
+          const thumb = done ? (v.startsWith('design:') ? designs.find((d) => d.id === v.split(':')[1])?.image : itemImg(v)) : null;
+          return (
+            <button key={slot} className={`slot ${current && !blocked ? 'current' : ''} ${done ? 'done' : ''}`} disabled={blocked || busy || (!done && !current)} onClick={() => { sfx.tap(); setPicker(i); }}>
+              <span className="slot-box">{thumb ? <img src={thumb} alt="" /> : current && !blocked ? '+' : '🔒'}</span>
+              <span className="slot-label">{slot}</span>
+            </button>
+          );
+        })}
+        {sponsor && (
+          <button className="slot done oop-slot" onClick={() => onToast(`${sponsor.name}. This week's sponsor requires it. Make sure your design matches.`)}>
+            <span className="slot-box"><img src={itemImg(lv.sponsor!)} alt="" /></span>
+            <span className="slot-label">SPONSOR</span>
+          </button>
+        )}
+      </div>
+      {picker !== null && (() => {
+        const { slot, items, mine } = slotOptions(picker);
+        return (
+          <Sheet onClose={() => setPicker(null)} className="picker">
+            <h3>{slot}</h3>
+            <div className="pick-grid">
+              {items.map((id) => {
+                const it = itemById(id);
+                const locked = it.tier === 'designer' && !save.owned.includes(id);
+                const onBoard = (lv.products ?? []).includes(id);
+                return (
+                  <button key={id} className={`pick ${sc.picks[slot] === id ? 'selected' : ''}`} onClick={() => pick(picker, id)}>
+                    <span className="pick-img"><img src={itemImg(id)} alt="" />{locked && <span className="pick-lock">🔒</span>}{onBoard && <span className="pick-heart">♥</span>}</span>
+                    <span className="pick-name">{it.name}</span>
+                    <span className={`tag ${it.tier === 'designer' ? 'designer' : 'basic'}`}>{it.tier === 'designer' ? 'DESIGNER' : 'BASIC'}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {mine.length > 0 && (
+              <>
+                <h4 className="mine-label">My designs</h4>
+                <div className="pick-grid">
+                  {mine.map(({ d, v }) => (
+                    <button key={d.id} className={`pick ${d.samples ? '' : 'oos'} ${sc.picks[slot] === v ? 'selected' : ''}`} onClick={() => pick(picker, v)}>
+                      <span className="pick-img"><img src={d.image} alt="" />{!d.samples && <span className="pick-lock">Out of stock</span>}</span>
+                      <span className="pick-name">{d.name}</span>
+                      <span className="tag mine">{d.samples ? `${d.samples} left` : 'Reorder?'}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </Sheet>
+        );
+      })()}
+    </div>
+  );
+}
+
+function Results({ levelId, picks, stars, next, onNext }: { levelId: string; picks: Picks; stars: number; next: string; onNext: () => void }) {
+  const lv = levelById(levelId);
+  const [url, setUrl] = useState<string | null>(null);
+  const [phase, setPhase] = useState(0);
+  useEffect(() => { lookUrl(levelId, stepsOf(lv, picks)).then(setUrl).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const ts = [setTimeout(() => setPhase(1), 700), ...Array.from({ length: stars }, (_, i) => setTimeout(() => sfx.star(i), 900 + i * 350)), setTimeout(() => setPhase(2), 1100 + stars * 350)];
+    return () => ts.forEach(clearTimeout);
+  }, [stars]);
+  const label = SCORE_LABELS[stars as 1 | 2 | 3];
+  return (
+    <div className="results">
+      {url && <img className="shot reveal" src={url} alt="" />}
+      <div className="flash" />
+      <div className="results-panel">
+        {phase >= 1 && <Stars n={stars} size={44} animate />}
+        {phase >= 2 && (
+          <>
+            <div className={`verdict s${stars}`}>{label.label}</div>
+            <div className="judge"><img src={web('v2/cast/kryssy_judge.webp')} alt="" /><span>{label.sub}</span></div>
+            <button className="btn primary wide" onClick={() => { stopVoice(); onNext(); }}>{next}</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Ranking({ levelId, picks, total, save, onSabotage, onNext }: {
+  levelId: string; picks: Picks; total: number; save: Save; onSabotage: (who: Contestant) => void; onNext: () => void;
+}) {
+  const lv = levelById(levelId);
+  const rows = rankClient(save, levelId, total);
+  const mine = rankOf(rows);
+  const [myUrl, setMyUrl] = useState<string>(clayImg(levelId));
+  const [prompt, setPrompt] = useState(save.cards > 0);
+  const [target, setTarget] = useState<Contestant | null>(null);
+  const [picking, setPicking] = useState(false);
+  useEffect(() => { lookUrl(levelId, stepsOf(lv, picks)).then(setMyUrl).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const lookOf = (who: string, sab?: boolean) => (who === 'you' ? myUrl : web(`v2/contestants/${levelId}_${who}${sab ? '_sab' : ''}.webp`));
+  const sabbed = save.sabotaged[levelId] ?? [];
+  return (
+    <div className="screen ranking">
+      <div className="ranking-head"><h2>Judges' ranking</h2><p className="muted">{levelById(levelId).name} · 💥 {save.cards} card{save.cards === 1 ? '' : 's'}</p></div>
+      {mine === 6 && <p className="hint">{COPY.lastPlace}</p>}
+      <div className="rank-list">
+        {rows.map((r, i) => {
+          const me = r.who === 'you';
+          const st = scoreStars(r.score);
+          return (
+            <div key={r.who} className={`rank-row ${me ? 'me' : ''} ${i === 5 ? 'last' : ''} ${picking && !me && !r.sabotaged ? 'pickable' : ''}`}
+              onClick={() => { if (picking && !me && !r.sabotaged) setTarget(r.who as Contestant); }}>
+              <span className="rank-n">{i + 1}</span>
+              <img className="rank-look" src={lookOf(r.who, r.sabotaged)} alt="" />
+              <div className="rank-who">
+                <span className="rank-name">{!me && <img src={PEOPLE[r.who].avatar} alt="" />}{nameOf(r.who)}</span>
+                <span className={`score-name s${st}`}>{SCORE_LABELS[st as 1 | 2 | 3].label}</span>
+                {r.sabotaged && <span className="sabotaged">WARDROBE MALFUNCTION 💥</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {picking && <p className="hint ok">Tap a contestant.</p>}
+      <div className="footer-cta"><button className="btn primary wide" onClick={onNext}>Kryssy texted you 💬</button></div>
+      {prompt && save.cards > 0 && sabbed.length < 5 && (
+        <Modal onClose={() => setPrompt(false)}>
+          <img className="haul-art small" src={web('v2/ui/card_malfunction.webp')} alt="" />
+          <h2>Wardrobe Malfunction</h2>
+          <p className="muted">You've got a Wardrobe Malfunction. Use it on someone?</p>
+          <button className="btn primary wide" onClick={() => { setPrompt(false); setPicking(true); }}>Pick someone</button>
+          <button className="btn ghost wide" onClick={() => setPrompt(false)}>Not today</button>
+        </Modal>
+      )}
+      {target && (
+        <Modal onClose={() => setTarget(null)}>
+          <div className="before-after"><img src={lookOf(target)} alt="" /><span>➜</span><img src={lookOf(target, true)} alt="" /></div>
+          <h2>{PEOPLE[target].name}?</h2>
+          <p className="muted">Their best piece will mysteriously... go missing.</p>
+          <button className="btn primary wide" onClick={() => { onSabotage(target); setTarget(null); setPicking(false); }}>Oops. Do it</button>
+          <button className="btn ghost wide" onClick={() => { setTarget(null); setPicking(false); }}>Not today</button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function PostMortem({ lines, pulseRedo, canRedo, moveOnLocked, onMsg, onRedo, onMoveOn }: {
+  lines: string[]; pulseRedo: boolean; canRedo: boolean; moveOnLocked: boolean; onMsg: (t: string) => void; onRedo: () => void; onMoveOn: () => void;
+}) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (n >= lines.length) return;
+    const t = setTimeout(() => { onMsg(lines[n]); sfx.message(); setN(n + 1); }, 700 + lines[n].length * 14);
+    return () => clearTimeout(t);
+  }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const done = n >= lines.length;
+  return (
+    <div className="screen post">
+      <ChatView thread="kryssy" messages={lines.slice(0, n).map((text) => ({ from: 'kryssy', text }))} typing={done ? null : 'kryssy'}
+        footer={done ? (
+          <div className="post-col">
+            {moveOnLocked && <p className="hint">{COPY.moveOnLocked}</p>}
+            <div className="post-actions">
+              {canRedo && <button className={`btn ghost ${pulseRedo ? 'pulse-once' : ''}`} onClick={onRedo}>Redo the look</button>}
+              <button className="btn primary" disabled={moveOnLocked} onClick={onMoveOn}>{moveOnLocked ? '🔒 Move on' : 'Move on'}</button>
+            </div>
+          </div>
+        ) : null} />
+    </div>
+  );
+}
+
+function Haul({ ctx, save, onClose, onStore, onOpen }: {
+  ctx: HaulCtx; save: Save; onClose: (opened: boolean) => void; onStore: () => void; onOpen: (r: ReturnType<typeof rollHaul>) => void;
+}) {
+  const [phase, setPhase] = useState<'offer' | 'opening' | 'reveal'>(ctx.free ? 'opening' : 'offer');
+  const [res, setRes] = useState<ReturnType<typeof rollHaul> | null>(null);
+  const remaining = ctx.pool.filter((id) => !save.owned.includes(id));
+  const inc = ctx.included ? itemById(ctx.included) : null;
+  const opened = useRef(false);
+  const open = () => {
+    if (opened.current) return; opened.current = true;
+    const r = rollHaul(save, ctx.pool, ctx.included, ctx.free);
+    setRes(r); onOpen(r); setPhase('opening'); sfx.haul();
+    setTimeout(() => setPhase('reveal'), 1500);
+  };
+  useEffect(() => { if (ctx.free) open(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Modal onClose={phase === 'opening' ? undefined : () => onClose(phase === 'reveal')} className="haul">
+      {phase === 'offer' && (
+        <>
+          <img className="haul-art" src={ctx.art} alt="" />
+          <h2>{ctx.title}</h2>
+          <p className="muted">{ECONOMY.haulSize} designer styles.</p>
+          {inc && <div className="guarantee"><img src={itemImg(inc.id)} alt="" /><div><small>INCLUDED</small><b>{inc.name}</b></div></div>}
+          {remaining.length === 0 ? <p>You own every piece already. Iconic.</p>
+            : save.gems >= ECONOMY.haulCost ? <button className="btn primary wide" onClick={open}>Grab the Haul (💎{ECONOMY.haulCost})</button>
+            : <button className="btn primary wide" onClick={onStore}>Get more 💎 (you have {save.gems})</button>}
+          <button className="btn ghost wide" onClick={() => onClose(false)}>I'm fine.</button>
+          <p className="odds">Each style is drawn with equal chance from the {remaining.length - (inc ? 1 : 0)} styles you don't own{inc ? ', after the included piece' : ''}. No duplicates. Every 3rd Haul includes a Wardrobe Malfunction card.</p>
+        </>
+      )}
+      {phase === 'opening' && <div className="opening"><img className="haul-art shake" src={ctx.art} alt="" /><div className="burst" /></div>}
+      {phase === 'reveal' && res && (
+        <>
+          <h2>{ctx.free ? "From Kryssy's archive" : 'Fresh from the Haul'}</h2>
+          <div className={`reveal-grid n${res.got.length}`}>
+            {res.got.map((id, i) => (
+              <div key={id} className="reveal-card" style={{ animationDelay: `${i * 0.25}s` }}>
+                <img src={itemImg(id)} alt="" /><b>{itemById(id).name}</b><small>{itemById(id).kind}</small>
+              </div>
+            ))}
+          </div>
+          {res.card && <div className="card-bonus">💥 Bonus: a Wardrobe Malfunction card!</div>}
+          <button className="btn primary wide" onClick={() => onClose(true)}>Style it</button>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function DesignCreator({ mode, gems, onCreated, onCancel, toast }: {
+  mode: 'tutorial' | 'free' | 'paid'; gems: number; onCreated: (d: Design) => void; onCancel?: () => void; toast: (t: string) => void;
+}) {
+  const [color, setColor] = useState<string | null>(null);
+  const [vibe, setVibe] = useState<string | null>(null);
+  const [material, setMaterial] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ id: string; options: string[] } | null>(null);
+  const cost = mode === 'paid' ? ECONOMY.designCost : 0;
+  const ready = color && vibe && material;
+  const make = async () => {
+    if (!ready) return;
+    if (gems < cost) return toast(`You need 💎${cost} for a made-to-order design.`);
+    setBusy(true);
+    try { setResult(await designOptions({ color, vibe, material, text })); } catch (e) { toast((e as Error).message); }
+    setBusy(false);
+  };
+  const chipRow = (label: string, list: { id: string; label: string }[], val: string | null, set: (v: string) => void) => (
+    <div className="chip-row"><small>{label}</small><div>{list.map((c) => <button key={c.id} className={`chip ${val === c.id ? 'on' : ''}`} onClick={() => { sfx.tap(); set(c.id); }}>{c.label}</button>)}</div></div>
+  );
+  if (result) return (
+    <div className="screen design-screen">
+      <div className="ranking-head"><h2>Pick your favorite.</h2></div>
+      <div className="design-options">
+        {result.options.map((u, i) => (
+          <button key={u} className="design-opt" onClick={() => {
+            const c = CHIPS.color.find((x) => x.id === color)!; const m = CHIPS.material.find((x) => x.id === material)!;
+            onCreated({ id: result.id, name: `${c.label} ${m.label}`, color: color!, vibe: vibe!, material: material!, text, option: i, image: u, samples: ECONOMY.freeSamples, created: Date.now() });
+          }}><img src={u} alt="" /></button>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <div className="screen design-screen">
+      <div className="ranking-head">
+        {onCancel && <button className="icon-btn back-abs" onClick={onCancel}>‹</button>}
+        <small>{mode === 'tutorial' ? 'Your first design' : mode === 'free' ? 'On the show' : `Made to order · 💎${cost}`}</small>
+        <h2>Pick your vibe</h2>
+      </div>
+      {mode === 'free' && <Coach text={COPY.freeDesign} />}
+      {chipRow('Color', CHIPS.color, color, setColor)}
+      {chipRow('Vibe', CHIPS.vibe, vibe, setVibe)}
+      {chipRow('Material', CHIPS.material, material, setMaterial)}
+      <div className="chip-row"><small>Anything else?</small><input className="text-in" maxLength={80} value={text} onChange={(e) => setText(e.target.value)} placeholder="cherry blossoms, big bows, tiny mirrors…" /></div>
+      <div className="footer-cta">
+        <button className="btn primary wide" disabled={!ready || busy} onClick={make}>{busy ? 'Sketching…' : cost ? `Design it (💎${cost})` : 'Design it'}</button>
+      </div>
+      {busy && <div className="restyle full"><span>Sketching your collection…</span></div>}
+    </div>
+  );
+}
+
+function Store({ save, onClose, onGems }: { save: Save; onClose: () => void; onGems: (n: number, vip?: boolean) => void }) {
+  const [ad, setAd] = useState(0);
+  useEffect(() => {
+    if (ad <= 0) return;
+    const t = setTimeout(() => { if (ad === 1) onGems(ECONOMY.adReward); setAd(ad - 1); }, 1000);
+    return () => clearTimeout(t);
+  }, [ad]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Modal onClose={onClose} className="store">
+      <h2>Gems</h2>
+      <p className="muted small">Prototype: nothing is charged.</p>
+      {ad > 0 ? <div className="fake-ad">Ad playing… {ad}</div> : <button className="store-row" onClick={() => setAd(3)}><span>📺 Watch an ad</span><b>+{ECONOMY.adReward} 💎</b></button>}
+      <button className="store-row" onClick={() => onGems(250)}><span>💎 Handful · 250</span><b>$2.99</b></button>
+      <button className="store-row" onClick={() => onGems(1200)}><span>💎 Stack · 1,200</span><b>$9.99</b></button>
+      <button className={`store-row vip ${save.vip ? 'on' : ''}`} disabled={save.vip} onClick={() => onGems(60, true)}><span>💖 Sugar Baby · 60 💎 every day</span><b>{save.vip ? 'Active' : '$6.99/wk'}</b></button>
+    </Modal>
+  );
+}
+
+function Phone({ save, thread, onReply, onClose }: { save: Save; thread: Thread; onReply: (i: number) => void; onClose: () => void }) {
+  const [tab, setTab] = useState<Thread>(thread);
+  const msgs = useMemo(() => save.chat.filter((m) => m.thread === tab), [save.chat, tab]);
+  const pending = save.pending?.thread === tab ? save.pending : null;
+  return (
+    <Sheet onClose={onClose} className="phone">
+      <div className="tabs">
+        <button className={tab === 'group' ? 'on' : ''} onClick={() => setTab('group')}>Contestants 👑{save.pending?.thread === 'group' ? ' •' : ''}</button>
+        <button className={tab === 'kryssy' ? 'on' : ''} onClick={() => setTab('kryssy')}>Kryssy 💋</button>
+      </div>
+      {msgs.length ? <ChatView thread={tab} messages={msgs} choices={pending?.options ?? null} onChoose={onReply} /> : <p className="muted center-pad">No messages yet.</p>}
+    </Sheet>
+  );
+}
+
+

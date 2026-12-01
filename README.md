@@ -1,5 +1,9 @@
 # Strut: Queen of the Runway
 
+**Two prototypes live side by side:**
+- **V1:** https://samfliqlab.github.io/strutgame/ (Fashion Week only, every look pre-rendered)
+- **V2:** https://samfliqlab.github.io/strutgame/v2/ (tutorial plus 3 Challenges, live rendering, player designs). See [V2](#v2) below.
+
 A playable prototype of **Strut**, a styling game set on a reality fashion-competition show. It uses Cover Club's mechanics and monetization. The story is thin on purpose: a sassy host who's on your side, catty competitors and quirky Clients, delivered in short direct-to-camera clips, chats and mood boards, all pointing the player towards opening Hauls.
 
 This build has a **tutorial** (style Kryssy herself), **Challenge 1: Fashion Week** (4 Clients) and a locked **Challenge 2: Rodeo Drive** teaser.
@@ -73,3 +77,47 @@ Everything is generated on Runware. Images use FLUX.2 [klein] 4B: about $0.15 fo
 
 - Purchases and ads are fake.
 - One Challenge, so "Haul styles score best in their own Challenge" isn't exercised yet.
+
+
+## V2
+
+V2 lives in `v2/` and follows the revised concept doc and prototype script: Kryssy's tutorial and first design, then Fashion Week, the Nursing Home Gala and Rodeo Drive Reserve (4 Clients each).
+
+| Part | Where |
+|---|---|
+| Levels, briefs, script lines, contestants | `v2/content/levels.mjs` |
+| Item library (230 pieces, each with 4 dials and keywords) | `v2/content/items.mjs` |
+| Scoring (fit 60, keywords 30, signature 10), pick shuffling, design chips, economy | `v2/content/rules.mjs` |
+| Balance checks | `npm run test:v2` |
+| Offline assets (clients, items, vibes, contestant looks, voice) | `v2/content/assets.mjs`, `tools/v2/gen-assets.mjs` |
+| Live render service (Cloudflare Worker `strutgame`) | `v2/worker/worker.js`, `tools/v2/deploy-worker.mjs` |
+| Game UI | `v2/src/` |
+
+**How looks are made.** Every look step is rendered on demand by the Worker:
+- It takes the previous shot, the item thumbnail (or the player's design piece) and the clay as references, calls Runware, and saves the result in R2.
+- Anything rendered once is instant for everyone after.
+- References go to Runware as cached media IDs, which keeps renders at about 8 s. When a picker opens, the game renders all its options in the background, so taps usually feel instant.
+- Guards: only known items and Worker-made designs are accepted, there's a per-visitor rate limit, and a daily spend cap of $5 (`DAILY_CAP`).
+
+**Player designs.** Chips (color, vibe, material) plus optional text produce 4 capsule options from the Worker. The chosen one becomes a design language: in any slot, the Worker renders that slot's piece in the design. Designs score from their chips: dials from color and vibe, keywords from all chips and the text, plus the 10-point signature bonus.
+
+**Commands**
+```bash
+npm run dev:v2
+```
+```bash
+npm run test:v2
+```
+```bash
+NODE_USE_ENV_PROXY=1 node tools/v2/gen-assets.mjs images
+```
+```bash
+NODE_USE_ENV_PROXY=1 node tools/v2/gen-assets.mjs upload
+```
+```bash
+NODE_USE_ENV_PROXY=1 node tools/v2/deploy-worker.mjs
+```
+```bash
+NODE_USE_ENV_PROXY=1 node tools/v2/prewarm-media.mjs
+```
+Full-size V2 sources live in the R2 bucket under `v2/`, and phone-sized copies under `v2/web/`. They aren't in git.

@@ -9,3 +9,9 @@ assets/source/failures.json
 # optimized looks in public/img/looks to play without a bucket.
 public/img/looks
 assets/source/looks/
+
+# V2: full-size sources live in the R2 bucket (v2/...); regenerate with tools/v2/gen-assets.mjs
+v2/assets/source/
+v2/assets/.web/
+v2/assets/*.log
+v2/worker/dist/
