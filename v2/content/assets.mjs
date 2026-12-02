@@ -2,6 +2,7 @@
 // Keys are paths in the R2 bucket under v2/ (and in v2/assets/source/ locally).
 import { ITEMS, SPONSORS } from './items.mjs';
 import { CLIENTS } from './levels.mjs';
+import { CHIPS } from './rules.mjs';
 
 export const SIZES = { portrait: [768, 1360], square: [1024, 1024], landscape: [1360, 768] };
 
@@ -39,6 +40,14 @@ export const IMAGES = [
   { key: 'v2/ui/haul_rodeo.webp', size: 'square', prompt: 'An open cream luxury shopping box with camel cashmere and a diamond bracelet nestled in tissue, on a glossy black surface, soft studio light, product photo.' },
   { key: 'v2/ui/card_malfunction.webp', size: 'square', prompt: 'A playing card on a glossy black surface showing a cartoon of torn fabric and a falling button, labelled WARDROBE MALFUNCTION, hot pink and gold, dramatic spotlight, product photo.' },
 ];
+
+// Design creator tiles: one mood image per colour, vibe and material
+const CHIP_PROMPT = {
+  color: (c) => `Abstract fashion mood-board photograph in ${c.words}: draped fabric, a lipstick, a flower and a swatch, styled flat-lay, no text, no people.`,
+  vibe: (v) => `Fashion mood-board photograph capturing a ${v.words} mood: an editorial collage of clothes, accessories and a location, no text, no faces.`,
+  material: (m) => m.id === 'chrome' ? 'Close-up fashion photograph of polished mirror-silver liquid metal fabric, reflective like chrome, studio light, no text, no people.' : `Close-up fashion photograph of ${m.label.toLowerCase()} fabric or material, rich texture, studio light, no text, no people.`,
+};
+for (const g of ['color', 'vibe', 'material']) for (const c of CHIPS[g]) IMAGES.push({ key: `v2/chips/${g}_${c.id}.webp`, size: 'square', prompt: CHIP_PROMPT[g](c) });
 
 for (const [id, s] of Object.entries(SPONSORS)) IMAGES.push({ key: `v2/items/${id}.webp`, size: 'square', prompt: THUMB(s.desc) });
 for (const it of ITEMS) IMAGES.push({ key: `v2/items/${it.id}.webp`, size: 'square', prompt: it.kind === 'hair' ? HAIR_THUMB(it.desc) : THUMB(it.desc) });

@@ -149,10 +149,12 @@ async function look(ctx, levelId, steps) {
       if (!it || it.kind !== CATALOG.slots[slot].kind) throw fail(400, `bad item ${v}`);
     }
   });
-  const key = `v2/looks/${levelId}/${await hash(JSON.stringify(steps))}.webp`;
+  // ver bumps when a level's clay changes, so stale looks are never served
+  const dir = `v2/looks/${levelId}${lv.ver > 1 ? `/v${lv.ver}` : ''}`;
+  const key = `${dir}/${await hash(JSON.stringify(steps))}.webp`;
   if (await exists(ctx.env, key)) return publicUrl(ctx.env, key);
 
-  const prevKey = steps.length === 1 ? lv.clay : `v2/looks/${levelId}/${await hash(JSON.stringify(steps.slice(0, -1)))}.webp`;
+  const prevKey = steps.length === 1 ? lv.clay : `${dir}/${await hash(JSON.stringify(steps.slice(0, -1)))}.webp`;
   if (steps.length > 1) await look(ctx, levelId, steps.slice(0, -1)); // make sure the previous step exists
   const [slot, v] = steps[steps.length - 1];
   const s = CATALOG.slots[slot];

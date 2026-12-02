@@ -17,7 +17,7 @@ const catalog = {
   items: Object.fromEntries(ITEMS.map((i) => [i.id, { kind: i.kind, desc: i.desc }])),
   slots: Object.fromEntries(Object.entries(SLOT_KINDS).map(([k, v]) => [k, { kind: v.kind, noun: v.noun, add: !!v.add, carried: !!v.carried }])),
   levels: Object.fromEntries(LEVELS.map((l, i) => [l.id, {
-    slots: l.slots, pronoun: l.pronoun, hairColour: l.hairColour, seed: 7000 + i * 101,
+    slots: l.slots, pronoun: l.pronoun, hairColour: l.hairColour, seed: 7000 + i * 101, ver: l.ver ?? 1,
     clay: `v2/clients/${l.id}_clay.webp`, sponsor: l.sponsor ? SPONSORS[l.sponsor].desc : null,
   }])),
   chips: { color: CHIPS.color.map(({ id, words }) => ({ id, words })), vibe: CHIPS.vibe.map(({ id, words }) => ({ id, words })), material: CHIPS.material.map(({ id, label }) => ({ id, label })) },

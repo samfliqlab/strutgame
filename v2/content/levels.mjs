@@ -8,7 +8,7 @@ const P = (D, B) => ({ D, B });
 export const CHALLENGES = [
   {
     id: 'fw', title: 'Fashion Week', haul: 'Fashion Week Haul', pool: 'fw', tone: 'classy',
-    card: 'ui/ch_fw.webp', sponsorClient: 'jade', sponsorItem: 'oop_chrome_shields',
+    card: 'ui/ch_fw.webp', sponsorClient: 'kenji', sponsorItem: 'oop_chrome_shields',
     sponsorCopy: "Liquid Chrome Sunglasses. This week's sponsor requires every guest to wear Liquid Chrome Sunglasses. Make sure your designs match.",
     intro: null, // the Kryssy chat after the tutorials introduces Fashion Week
     clients: ['jade', 'valentina', 'kenji', 'gigi'],
@@ -90,7 +90,7 @@ export const CLIENTS = [
     selfieScene: 'wearing a black hoodie, taking a handheld selfie backstage on a Paris rooftop at dusk, zinc roofs behind her, unsmiling',
     clayScene: 'backstage on a Paris rooftop at dusk, zinc roofs and chimney pots behind, a clothing rail and fairy lights',
     clayOutfit: 'a plain taupe fitted t-shirt, slim plain taupe trousers, simple taupe sneakers, she carries a plain taupe tote bag, and her hair is pulled back in a plain low ponytail',
-    slots: ['TOP', 'TROUSERS', 'SHOES', 'BAG', 'HAIR'], sponsor: 'oop_chrome_shields',
+    slots: ['TOP', 'TROUSERS', 'SHOES', 'BAG', 'HAIR'], ver: 2,
     brief: { dials: [4, 6, 6, 2], keywords: ['leather', 'chrome', 'sharp'] },
     perfect: { TOP: P('f_red_leather_corset', 'b_leather_jacket_top'), TROUSERS: P('f_chrome_buckle_wide', 'b_leather_pants'), SHOES: P('f_liquid_platforms', 'b_ankle_boots'), BAG: P('f_razor_clutch', 'b_black_mini_bag'), HAIR: P('f_wet_pony', 'b_slicked_back') },
     vibes: ['a knife blade', 'a red neon sign at night', 'wet black asphalt', 'a chrome motorcycle', 'a cracked mirror', 'a single red rose'],
@@ -139,7 +139,7 @@ export const CLIENTS = [
     selfieScene: 'wearing a black hoodie, taking a handheld selfie in a Brooklyn warehouse with neon lights and sneaker boxes stacked behind, hyped',
     clayScene: 'at a Brooklyn warehouse launch party, exposed brick, neon tube lights and sneakers on plinths behind',
     clayOutfit: 'a plain taupe t-shirt, slim plain taupe trousers, simple taupe sneakers, and he carries a plain taupe tote bag; his hair is short and plain',
-    slots: ['TOP', 'TROUSERS', 'SHOES', 'BAG', 'HAIR'],
+    slots: ['TOP', 'TROUSERS', 'SHOES', 'BAG', 'HAIR'], sponsor: 'oop_chrome_shields', ver: 2,
     brief: { dials: [8, 2, 7, 6], keywords: ['neon', 'tech', 'chunky'] },
     perfect: { TOP: P('f_cobalt_shell', 'b_windbreaker_top'), TROUSERS: P('f_lime_cargo', 'b_track_pants'), SHOES: P('f_silver_chunky', 'b_trail_sneakers'), BAG: P('f_chrome_sling', 'b_black_crossbody'), HAIR: P('f_bleached_crop', 'b_twists') },
     vibes: ['a glitchy screen', 'a subway at night', 'a neon lime puddle reflection', 'a robot arm', 'a skate ramp', 'a holographic city map'],

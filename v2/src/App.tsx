@@ -287,8 +287,8 @@ export default function App() {
       <DesignCreator
         mode={sc.mode} gems={save.gems}
         onCancel={sc.mode === 'tutorial' ? undefined : () => setScreen({ s: 'hq' })}
-        onCreated={(d) => {
-          update((s) => ({ ...s, designs: [...s.designs, d], gems: s.gems - (sc.mode === 'paid' ? ECONOMY.designCost : 0), freeDesign: sc.mode === 'free' ? false : s.freeDesign }));
+        onCreated={(d, extraCost) => {
+          update((s) => ({ ...s, designs: [...s.designs, d], gems: s.gems - (sc.mode === 'paid' ? ECONOMY.designCost : 0) - extraCost, freeDesign: sc.mode === 'free' ? false : s.freeDesign }));
           // queue the new design's pieces (and first-slot looks) for the upcoming pre-built levels
           setTimeout(() => prebuild(Math.max(0, ...Object.keys(saveRef.current.best).map(levelIndex))), 0);
           if (sc.mode === 'tutorial') {
@@ -536,6 +536,18 @@ function MoodBoard({ levelId, save, onItem }: { levelId: string; save: Save; onI
           );
         })}
       </div>
+      {lv.sponsor && (() => {
+        const sp = SPONSORS[lv.sponsor as keyof typeof SPONSORS];
+        return (
+          <div className="sponsor-card">
+            <img src={itemImg(lv.sponsor)} alt="" />
+            <div>
+              <b>Sponsored client</b>
+              <p>{lv.name} is part of a sponsorship, so the sponsor's piece, the {sp.name}, is locked into the look. Build the rest of the outfit around it.</p>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -641,7 +653,7 @@ function Styler({ sc, save, onPicks, onBack, onMood, onHaul, onGift, onReorder, 
           );
         })}
         {sponsor && (
-          <button className="slot done oop-slot" onClick={() => onToast(`${sponsor.name}. This week's sponsor requires it. Make sure your design matches.`)}>
+          <button className="slot done oop-slot" onClick={() => onToast(`Sponsored: ${sponsor.name}. Locked in. Make the rest of the look work with it.`)}>
             <span className="slot-box"><img src={itemImg(lv.sponsor!)} alt="" /></span>
             <span className="slot-label">SPONSOR</span>
           </button>
@@ -849,55 +861,109 @@ function Haul({ ctx, save, onClose, onStore, onOpen }: {
   );
 }
 
+const SURPRISE_COST = 10;
+const SURPRISE_EXTRAS = ['tiny mirror details', 'oversized bows', 'cherry blossom embroidery', 'a touch of fringe', 'pearl buttons', 'cut-out stars', 'a bold oversized collar', 'ruffled edges', ''];
+/** Read chips out of a free-text description (for "Describe my design"). */
+function inferChips(text: string) {
+  const t = text.toLowerCase();
+  const find = <T extends { id: string }>(list: T[], words: Record<string, string>) => list.find((c) => new RegExp(words[c.id] ?? '^$').test(t))?.id;
+  const color = find(CHIPS.color, { mono: 'black|white|monochrome', neutral: 'camel|cream|beige|tan|brown|ivory|neutral', pastel: 'pastel|baby|lilac|lavender|blush|pink', jewel: 'emerald|green|burgundy|sapphire|jewel|plum|ruby', red: 'red|scarlet|crimson|cherry', neon: 'neon|lime|electric|fluoro', metal: 'gold|silver|metal|chrome|bronze' });
+  const vibe = find(CHIPS.vibe, { minimal: 'minimal|clean|simple|effortless', glam: 'glam|red carpet|hollywood|gala|evening', edgy: 'edgy|sharp|punk|goth|power', romantic: 'romantic|soft|dreamy|flowy|lace', street: 'street|sport|chunky|tech|future', playful: 'playful|fun|quirky|cute|whims', oldmoney: 'old money|classic|heirloom|tailored|quiet' });
+  const material = find(CHIPS.material, { leather: 'leather', satin: 'satin|silk', velvet: 'velvet', sequins: 'sequin|glitter|sparkl', cashmere: 'cashmere|wool|knit', denim: 'denim|jean', chrome: 'chrome|metallic|liquid', feathers: 'feather', pearls: 'pearl', holo: 'holo|iridescent', diamonds: 'diamond|crystal|rhinestone', lace: 'lace' });
+  const pick = <T extends { id: string }>(list: T[]) => list[Math.floor(Math.random() * list.length)].id;
+  return { color: color ?? pick(CHIPS.color), vibe: vibe ?? pick(CHIPS.vibe), material: material ?? pick(CHIPS.material) };
+}
+
 function DesignCreator({ mode, gems, onCreated, onCancel, toast }: {
-  mode: 'tutorial' | 'free' | 'paid'; gems: number; onCreated: (d: Design) => void; onCancel?: () => void; toast: (t: string) => void;
+  mode: 'tutorial' | 'free' | 'paid'; gems: number; onCreated: (d: Design, extraCost: number) => void; onCancel?: () => void; toast: (t: string) => void;
 }) {
-  const [color, setColor] = useState<string | null>(null);
-  const [vibe, setVibe] = useState<string | null>(null);
-  const [material, setMaterial] = useState<string | null>(null);
+  const STEPS = ['color', 'vibe', 'material', 'details'] as const;
+  const [step, setStep] = useState(0);
+  const [describe, setDescribe] = useState(false);
+  const [chips, setChips] = useState<{ color?: string; vibe?: string; material?: string }>({});
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ id: string; options: string[] } | null>(null);
+  const [result, setResult] = useState<{ id: string; options: string[]; chips: { color: string; vibe: string; material: string }; text: string; extra: number } | null>(null);
   const cost = mode === 'paid' ? ECONOMY.designCost : 0;
-  const ready = color && vibe && material;
-  const make = async () => {
-    if (!ready) return;
-    if (gems < cost) return toast(`You need 💎${cost} for a made-to-order design.`);
+  const surpriseCost = mode === 'tutorial' ? 0 : SURPRISE_COST;
+
+  const generate = async (c: { color: string; vibe: string; material: string }, t: string, extra = 0) => {
+    if (gems < cost + extra) return toast(`You need 💎${cost + extra} for that.`);
     setBusy(true);
-    try { setResult(await designOptions({ color, vibe, material, text })); } catch (e) { toast((e as Error).message); }
+    try { const r = await designOptions({ ...c, text: t }); setResult({ ...r, chips: c, text: t, extra }); } catch (e) { toast((e as Error).message); }
     setBusy(false);
   };
-  const chipRow = (label: string, list: { id: string; label: string }[], val: string | null, set: (v: string) => void) => (
-    <div className="chip-row"><small>{label}</small><div>{list.map((c) => <button key={c.id} className={`chip ${val === c.id ? 'on' : ''}`} onClick={() => { sfx.tap(); set(c.id); }}>{c.label}</button>)}</div></div>
-  );
+  const choose = (g: 'color' | 'vibe' | 'material', id: string) => { sfx.tap(); setChips((c) => ({ ...c, [g]: id })); setTimeout(() => setStep((n) => n + 1), 180); };
+  const surprise = () => {
+    const r = <T extends { id: string }>(l: T[]) => l[Math.floor(Math.random() * l.length)].id;
+    generate({ color: r(CHIPS.color), vibe: r(CHIPS.vibe), material: r(CHIPS.material) }, SURPRISE_EXTRAS[Math.floor(Math.random() * SURPRISE_EXTRAS.length)], surpriseCost);
+  };
+
   if (result) return (
     <div className="screen design-screen">
       <div className="ranking-head"><h2>Pick your favorite.</h2></div>
       <div className="design-options">
         {result.options.map((u, i) => (
-          <button key={u} className="design-opt" onClick={() => {
-            const c = CHIPS.color.find((x) => x.id === color)!; const m = CHIPS.material.find((x) => x.id === material)!;
-            onCreated({ id: result.id, name: `${c.label} ${m.label}`, color: color!, vibe: vibe!, material: material!, text, option: i, image: u, samples: ECONOMY.freeSamples, created: Date.now() });
+          <button key={u} className="design-opt fade-in" onClick={() => {
+            const c = CHIPS.color.find((x) => x.id === result.chips.color)!; const m = CHIPS.material.find((x) => x.id === result.chips.material)!;
+            onCreated({ id: result.id, name: `${c.label} ${m.label}`, ...result.chips, text: result.text, option: i, image: u, samples: ECONOMY.freeSamples, created: Date.now() }, result.extra);
           }}><img src={u} alt="" /></button>
         ))}
       </div>
     </div>
   );
+
+  const head = (title: string) => (
+    <div className="ranking-head">
+      {(onCancel || step > 0 || describe) && <button className="icon-btn back-abs" onClick={() => (describe ? setDescribe(false) : step > 0 ? setStep(step - 1) : onCancel?.())}>‹</button>}
+      <small>{mode === 'tutorial' ? 'Your first design' : mode === 'free' ? 'On the show' : `Made to order · 💎${cost}`}</small>
+      <h2>{title}</h2>
+    </div>
+  );
+  const grid = (g: 'color' | 'vibe' | 'material', list: { id: string; label: string }[]) => (
+    <div key={g} className="tile-grid fade-in">
+      {list.map((c) => (
+        <button key={c.id} className={`tile ${chips[g] === c.id ? 'on' : ''}`} onClick={() => choose(g, c.id)}>
+          <img src={web(`v2/chips/${g}_${c.id}.webp`)} alt="" /><span>{c.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="screen design-screen">
-      <div className="ranking-head">
-        {onCancel && <button className="icon-btn back-abs" onClick={onCancel}>‹</button>}
-        <small>{mode === 'tutorial' ? 'Your first design' : mode === 'free' ? 'On the show' : `Made to order · 💎${cost}`}</small>
-        <h2>Pick your vibe</h2>
-      </div>
-      {mode === 'free' && <Coach text={COPY.freeDesign} />}
-      {chipRow('Color', CHIPS.color, color, setColor)}
-      {chipRow('Vibe', CHIPS.vibe, vibe, setVibe)}
-      {chipRow('Material', CHIPS.material, material, setMaterial)}
-      <div className="chip-row"><small>Anything else?</small><input className="text-in" maxLength={80} value={text} onChange={(e) => setText(e.target.value)} placeholder="cherry blossoms, big bows, tiny mirrors…" /></div>
-      <div className="footer-cta">
-        <button className="btn primary wide" disabled={!ready || busy} onClick={make}>{busy ? 'Sketching…' : cost ? `Design it (💎${cost})` : 'Design it'}</button>
-      </div>
+      {describe ? (
+        <>
+          {head('Describe your design')}
+          <div className="describe fade-in">
+            <textarea className="text-in big" maxLength={160} value={text} onChange={(e) => setText(e.target.value)} placeholder="An emerald velvet look with pearl buttons and a dramatic collar…" />
+            <p className="muted small">Colors, a vibe and a material help the judges. Keep it under 160 characters.</p>
+          </div>
+          <div className="footer-cta"><button className="btn primary wide" disabled={busy || text.trim().length < 3} onClick={() => generate(inferChips(text), text.trim())}>{busy ? 'Sketching…' : cost ? `Design it (💎${cost})` : 'Design it'}</button></div>
+        </>
+      ) : (
+        <>
+          {head(['Pick your color', 'Pick your vibe', 'Pick your material', 'Anything else?'][step])}
+          {mode === 'free' && step === 0 && <Coach text={COPY.freeDesign} />}
+          {step === 0 && grid('color', CHIPS.color)}
+          {step === 1 && grid('vibe', CHIPS.vibe)}
+          {step === 2 && grid('material', CHIPS.material)}
+          {step === 3 && (
+            <div className="describe fade-in">
+              <div className="picked">{(['color', 'vibe', 'material'] as const).map((g) => <img key={g} src={web(`v2/chips/${g}_${chips[g]}.webp`)} alt="" />)}</div>
+              <input className="text-in" maxLength={80} value={text} onChange={(e) => setText(e.target.value)} placeholder="Optional: cherry blossoms, big bows, tiny mirrors…" />
+              <button className="btn primary wide" disabled={busy} onClick={() => generate(chips as { color: string; vibe: string; material: string }, text.trim())}>{busy ? 'Sketching…' : cost ? `Design it (💎${cost})` : 'Design it'}</button>
+            </div>
+          )}
+          <div className="creator-foot">
+            <div className="steps-bar">{STEPS.map((s, i) => <span key={s} className={i < step ? 'done' : i === step ? 'now' : ''} />)}</div>
+            <div className="creator-actions">
+              <button className="btn ghost" onClick={() => setDescribe(true)}>Describe my design</button>
+              <button className="btn ghost" disabled={busy} onClick={surprise}>Surprise me{surpriseCost ? ` (💎${surpriseCost})` : ''}</button>
+            </div>
+          </div>
+        </>
+      )}
       {busy && <div className="restyle full"><span>Sketching your collection…</span></div>}
     </div>
   );
