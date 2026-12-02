@@ -16,7 +16,7 @@ import type { Design, Save } from './state';
 export const PREBUILD_AHEAD = 2; // levels ahead of the current one
 export const PREBUILD_START = 3; // Client levels built at game start (after the tutorial)
 const PER_MINUTE = 40;           // background renders per minute, at most
-const CONCURRENCY = 2;
+const CONCURRENCY = 6; // renders take ~8 s, so this keeps up with the pace above
 
 type Job = { level: number; run: () => Promise<unknown> };
 const queue: Job[] = [];
@@ -54,7 +54,7 @@ export function ensurePrebuilt(save: Save, uptoIndex: number): Record<string, Re
   for (let i = 1; i <= Math.min(uptoIndex, LEVELS.length - 1); i++) {
     const lv = LEVELS[i];
     if (save.best[lv.id]) continue; // already played: replays reshuffle and render live
-    const options = save.rolled?.[lv.id] ?? (rolled[lv.id] = rollPicks(lv) as Record<string, string[]>);
+    const options = save.rolled?.[lv.id] ?? rolled[lv.id] ?? (rolled[lv.id] = rollPicks(lv) as Record<string, string[]>);
     queueLevel(i, lv.id, options, designs);
   }
   return rolled;

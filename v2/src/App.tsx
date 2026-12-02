@@ -96,7 +96,6 @@ export default function App() {
     // the first play uses the picks rolled ahead (already pre-built); replays reshuffle
     const pre = !reshuffle && !s0.best[levelId] ? s0.rolled?.[levelId] : undefined;
     const options = pre ?? rollPicks(lv);
-    if (pre) update((s) => { const r = { ...s.rolled }; delete r[levelId]; return { ...s, rolled: r }; });
     prebuild(levelIndex(levelId));
     const first = !saveRef.current.best[levelId];
     // warm the browser cache while the intro clip plays, and start the first slot's renders
@@ -290,6 +289,8 @@ export default function App() {
         onCancel={sc.mode === 'tutorial' ? undefined : () => setScreen({ s: 'hq' })}
         onCreated={(d) => {
           update((s) => ({ ...s, designs: [...s.designs, d], gems: s.gems - (sc.mode === 'paid' ? ECONOMY.designCost : 0), freeDesign: sc.mode === 'free' ? false : s.freeDesign }));
+          // queue the new design's pieces (and first-slot looks) for the upcoming pre-built levels
+          setTimeout(() => prebuild(Math.max(0, ...Object.keys(saveRef.current.best).map(levelIndex))), 0);
           if (sc.mode === 'tutorial') {
             addMsg('kryssy', 'kryssy', COPY.firstDesignDone);
             update((s) => ({ ...s, tutorialDone: true }));
