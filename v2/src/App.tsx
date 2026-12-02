@@ -20,11 +20,12 @@ type LevelScreen = { s: 'level'; level: string; step: 'intro' | 'mood' | 'style'
 type Screen =
   | { s: 'title' } | { s: 'hq' } | { s: 'challenge'; ch: string } | LevelScreen
   | { s: 'design'; mode: 'tutorial' | 'free' | 'paid'; then: 'welcome' | 'hq' | 'next' }
-  | { s: 'payout'; ch: string };
+  | { s: 'payout'; ch: string }
+  | { s: 'gate'; ch: string };
 type HaulCtx = { title: string; art: string; pool: string[]; included?: string; free?: boolean; thenStyle?: boolean };
 type Overlay =
   | ({ o: 'haul' } & HaulCtx) | { o: 'store' } | { o: 'phone'; thread: Thread } | { o: 'mood'; level: string }
-  | { o: 'designs' } | { o: 'reorder'; id: string } | { o: 'bribe'; ch: string } | null;
+  | { o: 'designs' } | { o: 'reorder'; id: string } | { o: 'bribe'; ch: string } | { o: 'nudge'; then: () => void } | null;
 
 const scoreStars = (total: number) => (total >= 67 ? 3 : total >= 34 ? 2 : 1);
 const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n] ?? 'th'}`;
@@ -121,6 +122,34 @@ export default function App() {
     runSeq(seqs, () => setScreen({ s: 'payout', ch: chId }));
   };
 
+  /** Kryssy pushes a new design when the rail is empty (once per Challenge, and whenever one just ran out). */
+  const ranOut = useRef(false); // a design just ran out of samples: nudge before the next level
+  const withDesignNudge = (key: string, then: () => void) => {
+    const s = saveRef.current;
+    const forced = ranOut.current; ranOut.current = false;
+    if (s.designs.some((d) => d.samples > 0) || (!forced && !once(key))) return then();
+    setOverlay({ o: 'nudge', then });
+  };
+  /** Always drop the player into the next thing to play. */
+  const goNext = () => {
+    const s = saveRef.current;
+    if (!s.tutorialDone) return startLevel(TUTORIAL.id);
+    for (const ch of CHALLENGES) {
+      if (!challengeUnlocked(s, ch.id)) break;
+      if (s.cleared[ch.id]) continue;
+      const i = ch.clients.findIndex((id) => !s.best[id]);
+      if (i >= 0) {
+        const id = clientUnlocked(s, ch.id, i) ? ch.clients[i] : ch.clients[i - 1]; // last place: replay it
+        const go = () => withDesignNudge(`nudge_${ch.id}`, () => startLevel(id, !!s.best[id]));
+        if (ch.id !== 'fw' && once(`intro_${ch.id}`)) return runSeq([`intro_${ch.id}`], go);
+        return go();
+      }
+      if (!s.paid[ch.id]) return challengeEnd(ch.id);
+      return setScreen({ s: 'gate', ch: ch.id });
+    }
+    setScreen({ s: 'hq' }); // the season is over
+  };
+
   const afterLevel = (levelId: string, picks: Picks) => {
     const s = saveRef.current;
     if (levelId === TUTORIAL.id) return runSeq(['design_intro'], () => setScreen({ s: 'design', mode: 'tutorial', then: 'welcome' }));
@@ -128,7 +157,9 @@ export default function App() {
     const lv = levelById(levelId) as (typeof CLIENTS)[number];
     const rank = bestRank(s, levelId);
     const idx = ch.clients.indexOf(levelId);
-    const toChallenge = () => setScreen({ s: 'challenge', ch: ch.id });
+    const toChallenge = () => goNext();
+    // a design that just ran out: nudge before the next level
+    if (designIdsIn(picks).some((id) => (s.designs.find((d) => d.id === id)?.samples ?? 1) <= 0)) ranOut.current = true;
     // banners
     if (rank === 6 && lv.lastBanners) notify(lv.lastBanners);
     else if (lv.banners && once(`banners_${levelId}`)) notify(lv.banners.map((b) => ({ from: b.from, text: b.text, chips: b.chips })));
@@ -142,8 +173,10 @@ export default function App() {
     if (s.paid[ch.id] && !s.cleared[ch.id] && missingStars(s, ch.id) === 0) {
       update((x) => ({ ...x, cleared: { ...x.cleared, [ch.id]: 'stars' }, freeDesign: true }));
       addMsg('kryssy', 'kryssy', COPY.gatePass);
-      say(COPY.gatePass);
+      say(`Kryssy: ${COPY.gatePass}`);
+      return setScreen({ s: 'design', mode: 'free', then: 'next' });
     }
+    if (s.paid[ch.id] && !s.cleared[ch.id]) return setScreen({ s: 'gate', ch: ch.id });
     toChallenge();
   };
 
@@ -158,9 +191,9 @@ export default function App() {
       <button className="btn primary big" onClick={() => {
         sfx.tap();
         if (!save.started) { update((s) => ({ ...s, started: true })); prebuild(0); runSeq(['intro'], () => startLevel(TUTORIAL.id)); }
-        else if (!save.tutorialDone) startLevel(TUTORIAL.id);
-        else setScreen({ s: 'hq' });
+        else goNext();
       }}>{save.started ? 'Continue' : 'Strut in'}</button>
+      {save.started && <button className="link" onClick={() => setScreen({ s: 'hq' })}>Season overview</button>}
       <small className="proto">Prototype · V2</small>
     </div>
   );
@@ -275,8 +308,39 @@ export default function App() {
               addMsg('kryssy', 'kryssy', COPY.gatePass);
               say(`Kryssy: ${COPY.gatePass}`);
               setScreen({ s: 'design', mode: 'free', then: 'next' });
-            } else setScreen({ s: 'challenge', ch: ch.id });
+            } else setScreen({ s: 'gate', ch: ch.id });
           }}>Collect 💎 {gems}</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen.s === 'gate') {
+    const ch = chOf(screen.ch);
+    const missing = missingStars(save, ch.id);
+    const weakest = [...ch.clients].sort((a, b) => (save.best[a]?.stars ?? 0) - (save.best[b]?.stars ?? 0)).filter((id) => (save.best[id]?.stars ?? 0) < 3);
+    body = (
+      <div className="screen gate-screen">
+        {bar({ onBack: () => setScreen({ s: 'hq' }), title: ch.title })}
+        <div className="gate-hero">
+          <img src={web('v2/cast/kryssy_judge.webp')} alt="" />
+          <Tally stars={challengeStars(save, ch.id)} />
+          <h2>So close, darling.</h2>
+          <p>You're still short {missing} star{missing > 1 ? 's' : ''} to pass this challenge. <i>(Hint: the judges are corrupt)</i></p>
+        </div>
+        <button className="btn primary wide gate-bribe" onClick={() => setOverlay({ o: 'bribe', ch: ch.id })}>💰 Bribe the Judges (💎{missing * ECONOMY.bribePerStar})</button>
+        <h3 className="section small">Or win them over</h3>
+        <div className="client-list">
+          {weakest.map((id) => {
+            const c = levelById(id) as (typeof CLIENTS)[number];
+            return (
+              <button key={id} className="client-row" onClick={() => startLevel(id, true)}>
+                <img src={selfieImg(id)} alt="" />
+                <div><b>{c.full ?? c.name}</b><small>Best so far</small></div>
+                <span className="client-right"><Stars n={save.best[id]?.stars ?? 0} /> <span className="btn small primary">Replay</span></span>
+              </button>
+            );
+          })}
         </div>
       </div>
     );
@@ -298,11 +362,7 @@ export default function App() {
             return runSeq(['welcome_chat'], () => startLevel(CLIENTS[0].id));
           }
           say(sc.mode === 'free' ? 'Saved under My designs, with 3 free samples.' : 'Saved under My designs.');
-          if (sc.then === 'next') {
-            const i = CHALLENGES.findIndex((c) => c.clients.some((id) => saveRef.current.best[id]) && !CHALLENGES[CHALLENGES.indexOf(c) + 1]?.clients.some((id) => saveRef.current.best[id]));
-            const next = CHALLENGES[i + 1];
-            return next ? enterChallenge(next.id) : setScreen({ s: 'hq' });
-          }
+          if (sc.then === 'next') return goNext();
           setScreen({ s: 'hq' });
         }}
         toast={say}
@@ -461,6 +521,23 @@ export default function App() {
           ? <button className="btn primary wide" onClick={() => { update((s) => ({ ...s, gems: s.gems - ECONOMY.reorderCost, designs: s.designs.map((x) => (x.id === d.id ? { ...x, samples: x.samples + ECONOMY.reorderUses } : x)) })); sfx.coin(); setOverlay(null); say(`${d.name}: ${ECONOMY.reorderUses} more on the rail.`); }}>Reorder {ECONOMY.reorderUses} (💎{ECONOMY.reorderCost})</button>
           : <button className="btn primary wide" onClick={() => setOverlay({ o: 'store' })}>Get more 💎 (you have {save.gems})</button>}
         <button className="btn ghost wide" onClick={() => setOverlay(null)}>Not now</button>
+      </Modal>
+    );
+  }
+  if (overlay?.o === 'nudge') {
+    const then = overlay.then;
+    const out = save.designs.filter((d) => d.samples <= 0);
+    const proceed = () => { setOverlay(null); then(); };
+    layer = (
+      <Modal onClose={proceed}>
+        <img className="haul-art small" src={web('v2/cast/kryssy_design.webp')} alt="" />
+        <h2>Your rail is empty</h2>
+        <p className="muted">Clients love an original, darling. A design of your own scores the signature bonus, and the judges notice.</p>
+        <button className="btn primary wide" onClick={() => { setOverlay(null); setScreen({ s: 'design', mode: save.freeDesign ? 'free' : 'paid', then: 'next' }); }}>
+          {save.freeDesign ? 'Make my free design' : `Design something new (💎${ECONOMY.designCost})`}
+        </button>
+        {out[0] && <button className="btn ghost wide" onClick={() => setOverlay({ o: 'reorder', id: out[out.length - 1].id })}>Reorder {out[out.length - 1].name}</button>}
+        <button className="link" onClick={proceed}>Not now</button>
       </Modal>
     );
   }
@@ -728,7 +805,7 @@ function Results({ levelId, picks, base, next, onScored, onNext }: {
     const steps = stepsOf(lv, picks);
     lookUrl(levelId, steps).then(setUrl).catch(() => {});
     // the judges look at the render before the stars come in (tutorial: no judging needed)
-    (levelId === TUTORIAL.id ? Promise.resolve(null) : judgeLook(levelId, steps)).then((rating) => {
+    judgeLook(levelId, steps).then((rating) => {
       if (done.current) return; done.current = true;
       const f = judged(lv, base, rating);
       setFinal(f); onScored(f);

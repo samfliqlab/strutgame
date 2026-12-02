@@ -411,3 +411,12 @@ img { display: block; }
 .judging { display: flex; align-items: center; gap: 10px; padding: 10px 16px 10px 10px; border-radius: 999px; background: rgba(0,0,0,.55); animation: pulse 1.4s infinite; }
 .judging img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; object-position: top; }
 .judging span { font-style: italic; }
+.gate-screen { padding-bottom: 40px; }
+.gate-hero { margin: 0 16px 14px; padding: 18px 16px 16px; border-radius: 20px; background: linear-gradient(160deg, #3d3214, var(--panel)); border: 1px solid var(--gold); text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.gate-hero img { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; object-position: top; border: 2px solid var(--gold); }
+.gate-hero .progress { width: 100%; padding: 0; }
+.gate-hero h2 { font-family: var(--serif); margin: 0; font-size: 26px; }
+.gate-hero p { margin: 0; color: var(--muted); font-size: 14px; }
+.gate-bribe { width: calc(100% - 32px); margin: 0 16px; }
+.section.small { font-size: 18px; margin: 20px 16px 10px; }
+.title-screen .link { position: relative; margin-top: 14px; }
