@@ -28,6 +28,7 @@ export default {
       if (url.pathname === '/look') return json({ url: await look(ctx, body.level, body.steps) });
       if (url.pathname === '/design/options') return json(await designOptions(ctx, body));
       if (url.pathname === '/design/piece') return json({ url: await designPiece(ctx, body.id, body.option, body.kind) });
+      if (url.pathname === '/judge') return json(await judge(ctx, body.level, body.steps, body.model));
       return json({ error: 'not found' }, 404);
     } catch (e) {
       return json({ error: String(e.message || e) }, e.status || 500);
@@ -211,4 +212,36 @@ async function designPiece(ctx, id, option, kind) {
   return render(ctx, `v2/designs/${id}/${option}/${kind}.webp`, {
     positivePrompt: prompt, width: 1024, height: 1024, seed: 4242 + option,
   }, [`v2/designs/${id}/opt${option}.webp`]);
+}
+
+// ------------------------------------------------------------------ the judges look at the render
+// A vision model (Cloudflare Workers AI, free daily allowance) rates how well the finished render matches
+// the brief. The game turns the rating into a nudge of up to ±10 points, so a render that ignored the
+// picks, or nailed the vibe anyway, is judged on what was actually on the runway.
+const JUDGE_MODELS = ['@cf/meta/llama-4-scout-17b-16e-instruct', '@cf/google/gemma-3-12b-it', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
+async function judge(ctx, levelId, steps, model) {
+  const lv = CATALOG.levels[levelId];
+  if (!lv?.brief) throw fail(400, 'unknown level');
+  const dir = `v2/looks/${levelId}${lv.ver > 1 ? `/v${lv.ver}` : ''}`;
+  const key = `${dir}/${await hash(JSON.stringify(steps))}.webp`;
+  const cacheKey = `${key.replace('/looks/', '/judged/')}.json`;
+  if (!model) { const cached = await ctx.env.BUCKET.get(cacheKey); if (cached) return cached.json(); }
+  const obj = await ctx.env.BUCKET.get(key);
+  if (!obj) throw fail(404, 'look not rendered');
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  const prompt = `You are a strict fashion competition judge. The client's brief: ${lv.brief.aesthetic} style, colours ${lv.brief.palette}, keywords: ${lv.brief.keywords.join(', ')}. Judge only the clothes, shoes, bag, jewellery and hair the person is wearing. Score how well the outfit matches the brief from 1 (completely wrong) to 10 (perfect). Be harsh: plain or off-brief outfits score 1 to 4. Reply with the number only.`;
+  let text = '', used = null, lastErr = null;
+  for (const m of model ? [model] : JUDGE_MODELS) {
+    try {
+      const r = await ctx.env.AI.run(m, { messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: `data:image/webp;base64,${btoa(bin)}` } }] }], max_tokens: 8, temperature: 0 });
+      text = String(r?.response ?? r?.result?.response ?? ''); used = m; break;
+    } catch (e) { lastErr = String(e.message || e); }
+  }
+  if (!used) throw fail(502, `judge unavailable: ${lastErr}`);
+  const n = Number((text.match(/\b(10|[1-9])\b/) || [])[1]);
+  const out = { rating: Number.isFinite(n) ? n : null, raw: text.slice(0, 60), model: used };
+  await ctx.env.BUCKET.put(cacheKey, JSON.stringify(out), { httpMetadata: { contentType: 'application/json' } });
+  return out;
 }

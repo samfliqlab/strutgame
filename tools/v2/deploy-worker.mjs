@@ -18,6 +18,7 @@ const catalog = {
   slots: Object.fromEntries(Object.entries(SLOT_KINDS).map(([k, v]) => [k, { kind: v.kind, noun: v.noun, add: !!v.add, carried: !!v.carried }])),
   levels: Object.fromEntries(LEVELS.map((l, i) => [l.id, {
     slots: l.slots, pronoun: l.pronoun, hairColour: l.hairColour, seed: 7000 + i * 101, ver: l.ver ?? 1,
+    brief: { aesthetic: l.aesthetic, palette: l.palette, keywords: l.brief.keywords },
     clay: `v2/clients/${l.id}_clay.webp`, sponsor: l.sponsor ? SPONSORS[l.sponsor].desc : null,
   }])),
   chips: { color: CHIPS.color.map(({ id, words }) => ({ id, words })), vibe: CHIPS.vibe.map(({ id, words }) => ({ id, words })), material: CHIPS.material.map(({ id, label }) => ({ id, label })) },
@@ -36,6 +37,7 @@ const metadata = {
   keep_secrets: true,
   bindings: [
     { type: 'r2_bucket', name: 'BUCKET', bucket_name: 'strut-looks' },
+    { type: 'ai', name: 'AI' },
     { type: 'kv_namespace', name: 'KV', namespace_id: KV_ID },
     { type: 'plain_text', name: 'PUBLIC_BASE', text: PUBLIC_BASE },
     { type: 'plain_text', name: 'DAILY_CAP', text: '5' },

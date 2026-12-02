@@ -74,38 +74,57 @@ export function designPiece(design) {
 }
 
 // ------------------------------------------------------------------ scoring (hidden)
-// Fit up to 60: per piece, 15 per dial minus 3 per step off (min 0), averaged over pieces.
-// Keywords up to 30: 10 per brief keyword hit by at least one piece. Signature 10: any own design.
+// Fit up to 60 (50 on sponsored Clients, plus 10 for Sponsor match): per piece, 15 per dial minus 4 per
+// step off (min 0), averaged over pieces, minus 5 for every piece that clashes with the brief (fit < 25).
+// Keywords up to 30: 10 per brief keyword carried by a piece that also fits (fit >= 30).
+// Signature 10: any of the player's own designs. Stars: under 34 = 1, 34-66 = 2, 67+ = 3.
+// The game then lets the judges (a vision model looking at the render) nudge the total by up to ±10.
+export const PENALTY = 4, CLASH_AT = 25, CLASH = 5, KEYWORD_FIT = 30;
 export function pieceFit(piece, brief) {
   if (piece.perfect) return 60;
-  return piece.dials.reduce((s, d, i) => s + Math.max(0, 15 - 3 * Math.abs(d - brief.dials[i])), 0);
+  return piece.dials.reduce((s, d, i) => s + Math.max(0, 15 - PENALTY * Math.abs(d - brief.dials[i])), 0);
 }
+const dialFit = (a, b) => a.reduce((s, d, i) => s + Math.max(0, 15 - PENALTY * Math.abs(d - b[i])), 0);
+export const starsOf = (total) => (total >= 67 ? 3 : total >= 34 ? 2 : 1);
 /**
- * pieces: [{ dials, tags, perfect?, design? }] (the sponsor item counts as a piece too).
- * Returns { total, fit, keywords, signature, stars }.
+ * pieces: [{ dials, tags, perfect?, design?, slot?, id? }] (the sponsor item is passed separately).
+ * Returns { total, fit, keywords, signature, sponsor, stars, hit, worst, clashes }.
  */
 export function scoreOutfit(level, pieces) {
   const brief = level.brief;
-  const fit = pieces.length ? Math.round(pieces.reduce((s, p) => s + pieceFit(p, brief), 0) / pieces.length) : 0;
-  const hit = brief.keywords.filter((k) => pieces.some((p) => p.tags.includes(k)));
+  const fits = pieces.map((p) => pieceFit(p, brief));
+  const clashes = pieces.filter((_, i) => fits[i] < CLASH_AT);
+  const rawFit = pieces.length ? Math.max(0, fits.reduce((a, b) => a + b, 0) / pieces.length - clashes.length * CLASH) : 0;
+  const sp = level.sponsor ? SPONSORS[level.sponsor] : null;
+  const fit = Math.round(sp ? (rawFit * 50) / 60 : rawFit);
+  const sponsor = sp && pieces.length ? Math.round((10 * pieces.reduce((s, p) => s + dialFit(p.dials, sp.dials), 0)) / pieces.length / 60) : 0;
+  const hit = brief.keywords.filter((k) => pieces.some((p, i) => fits[i] >= KEYWORD_FIT && p.tags.includes(k)));
   const keywords = hit.length * 10;
   const signature = pieces.some((p) => p.design) ? 10 : 0;
-  const total = Math.min(100, fit + keywords + signature);
-  let stars = total >= 67 ? 3 : total >= 34 ? 2 : 1;
+  const total = Math.min(100, fit + sponsor + keywords + signature);
+  let stars = starsOf(total);
   if (level.id === TUTORIAL.id) stars = Math.max(2, stars);
-  return { total, fit, keywords, signature, stars, hit };
+  const worstIdx = fits.length ? fits.indexOf(Math.min(...fits)) : -1;
+  return { total, fit, keywords, signature, sponsor, stars, hit, clashes: clashes.length, worst: worstIdx >= 0 && fits[worstIdx] < 40 ? pieces[worstIdx] : null };
+}
+/** Apply the judges' rating of the render (1-10): up to ±10 points. */
+export function judged(level, base, rating) {
+  if (!rating) return { ...base, nudge: 0 };
+  const nudge = Math.max(-10, Math.min(10, Math.round((rating - 5.5) * 2.2)));
+  const total = Math.max(0, Math.min(100, base.total + nudge));
+  let stars = starsOf(total);
+  if (level.id === TUTORIAL.id) stars = Math.max(2, stars);
+  return { ...base, total, stars, nudge };
 }
 
 /** Pieces for an outfit: picks = { SLOT: itemId | 'design:<id>' }, designs = { id: design }. */
 export function outfitPieces(level, picks, designs = {}) {
-  const pieces = level.slots.filter((s) => picks[s]).map((s) => {
+  return level.slots.filter((s) => picks[s]).map((s) => {
     const v = picks[s];
-    if (v.startsWith('design:')) return { ...designPiece(designs[v.slice(7)] ?? {}), design: true };
+    if (v.startsWith('design:')) return { ...designPiece(designs[v.slice(7)] ?? {}), design: true, slot: s, id: v };
     const it = itemById(v);
-    return { dials: it.dials, tags: it.tags, perfect: level.perfect[s]?.D === v || level.perfect[s]?.B === v };
+    return { dials: it.dials, tags: it.tags, perfect: level.perfect[s]?.D === v || level.perfect[s]?.B === v, slot: s, id: v };
   });
-  // the sponsor item is locked onto the clay and isn't scored (it shouldn't hand out a free keyword)
-  return pieces;
 }
 
 // ------------------------------------------------------------------ picks (reshuffled every play)
@@ -116,8 +135,10 @@ export function rng(seed) {
 const shuffle = (arr, r) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 /**
- * Six picks per slot: the perfect Designer and Basic, one more Designer and three more Basics from the
- * library (same kind, cut for this Client). Designers lean towards the brief; Basics are fully random.
+ * Six picks per slot, so players have to recognise the right pieces:
+ *   2 right: the perfect Designer and the perfect Basic
+ *   1 close: a Basic from the half of the library nearest the brief
+ *   3 off-brief: one Designer and two Basics from the half furthest from it
  * Returns { SLOT: [itemId x6] } with Designers first.
  */
 export function rollPicks(level, r = Math.random) {
@@ -127,17 +148,16 @@ export function rollPicks(level, r = Math.random) {
   for (const slot of level.slots) {
     const kind = SLOT_KINDS[slot].kind;
     const perfect = level.perfect[slot];
-    const lib = ITEMS.filter((i) => i.kind === kind && wearOk(i) && i.id !== perfect.D && i.id !== perfect.B);
-    const chal = CHALLENGES.find((c) => c.id === level.challenge);
-    const designers = lib.filter((i) => i.tier === 'designer')
-      .map((i) => ({ i, w: pieceFit(i, level.brief) + (i.pool === chal?.pool ? 20 : 0) + r() * 25 }))
-      .sort((a, b) => b.w - a.w).map((x) => x.i);
-    // two extra Basics lean towards the brief, one is fully random
-    const pool = lib.filter((i) => i.tier === 'basic');
-    const near = pool.map((i) => ({ i, w: pieceFit(i, level.brief) + r() * 20 })).sort((a, b) => b.w - a.w).slice(0, 2).map((x) => x.i);
-    const rest = shuffle(pool.filter((i) => !near.includes(i)), r).slice(0, 1);
-    const d = shuffle([perfect.D, designers[0]?.id].filter(Boolean), r);
-    const b = shuffle([perfect.B, ...near.map((i) => i.id), ...rest.map((i) => i.id)].filter(Boolean), r);
+    const lib = ITEMS.filter((i) => i.kind === kind && wearOk(i) && i.id !== perfect.D && i.id !== perfect.B)
+      .map((i) => ({ i, f: pieceFit(i, level.brief) + r() * 6 })).sort((a, b) => b.f - a.f).map((x) => x.i);
+    const near = lib.slice(0, Math.ceil(lib.length / 2)), far = lib.slice(Math.ceil(lib.length / 2));
+    const pickFrom = (list, tier, n, avoid = []) => shuffle(list.filter((i) => i.tier === tier && !avoid.includes(i)), r).slice(0, n);
+    const offD = pickFrom(far, 'designer', 1).concat(pickFrom(near, 'designer', 1)).slice(0, 1);
+    const close = pickFrom(near, 'basic', 1);
+    let offB = pickFrom(far, 'basic', 2);
+    if (offB.length < 2) offB = offB.concat(pickFrom(near, 'basic', 2 - offB.length, close));
+    const d = shuffle([perfect.D, ...offD.map((i) => i.id)].filter(Boolean), r);
+    const b = shuffle([perfect.B, ...close.map((i) => i.id), ...offB.map((i) => i.id)].filter(Boolean), r);
     out[slot] = [...d, ...b];
   }
   return out;

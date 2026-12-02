@@ -43,3 +43,14 @@ export function designPieceUrl(id: string, option: number, kind: string): Promis
 export function designOptions(input: { color: string; vibe: string; material: string; text: string }) {
   return post<{ id: string; words: string; options: string[] }>('/design/options', input);
 }
+
+/** The judges' rating (1-10) of a finished render, or null if they couldn't decide in time. */
+export async function judgeLook(level: string, steps: Step[], timeoutMs = 12000): Promise<number | null> {
+  try {
+    const r = await Promise.race([
+      post<{ rating: number | null }>('/judge', { level, steps }),
+      new Promise<null>((res) => setTimeout(() => res(null), timeoutMs)),
+    ]);
+    return r?.rating ?? null;
+  } catch { return null; }
+}

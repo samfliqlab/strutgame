@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CHIPS, challengePool, levelHaulPool, rollPicks } from '../content/rules.mjs';
-import { Step, designOptions, designPieceUrl, lookUrl, prefetch } from './api';
+import { CHIPS, challengePool, judged, levelHaulPool, rollPicks } from '../content/rules.mjs';
+import { Step, designOptions, designPieceUrl, judgeLook, lookUrl, prefetch } from './api';
 import { setMuted, sfx, stopVoice } from './audio';
 import { Banner, ChatView, Clip, Coach, Modal, Notifications, Sheet, Stars, Toast, TopBar } from './components';
 import {
@@ -15,7 +15,8 @@ import {
 } from './state';
 
 type Picks = Record<string, string>;
-type LevelScreen = { s: 'level'; level: string; step: 'intro' | 'mood' | 'style' | 'results' | 'ranking' | 'post'; picks: Picks; options: Record<string, string[]>; coach?: number };
+type Final = ReturnType<typeof judged>;
+type LevelScreen = { s: 'level'; level: string; step: 'intro' | 'mood' | 'style' | 'results' | 'ranking' | 'post'; picks: Picks; options: Record<string, string[]>; coach?: number; final?: Final };
 type Screen =
   | { s: 'title' } | { s: 'hq' } | { s: 'challenge'; ch: string } | LevelScreen
   | { s: 'design'; mode: 'tutorial' | 'free' | 'paid'; then: 'welcome' | 'hq' | 'next' }
@@ -341,30 +342,32 @@ export default function App() {
         onReorder={(id) => setOverlay({ o: 'reorder', id })}
         onStore={() => setOverlay({ o: 'store' })}
         onToast={say}
-        onDone={() => {
+        onDone={() => go({ step: 'results', final: undefined })}
+      />
+    );
+    if (sc.step === 'results') body = (
+      <Results levelId={lv.id} picks={sc.picks} base={result} next={isRanked(lv.id) ? "Judges' ranking" : 'Kryssy texted you 💬'}
+        onScored={(final) => {
+          // the score counts once the judges have seen the render
           const used = designIdsIn(sc.picks);
-          const loved = used.length > 0 && result.stars >= 2;
+          const loved = used.length > 0 && final.stars >= 2;
           update((s) => {
             const prev = s.best[lv.id];
-            const better = !prev || result.total > prev.total;
+            const better = !prev || final.total > prev.total;
             return {
               ...s,
               designs: s.designs.map((d) => (used.includes(d.id) ? { ...d, samples: Math.max(0, d.samples - 1) } : d)),
-              best: better ? { ...s.best, [lv.id]: { stars: Math.max(result.stars, prev?.stars ?? 0), total: result.total, picks: sc.picks } } : { ...s.best, [lv.id]: { ...prev, stars: Math.max(prev.stars, result.stars) } },
+              best: better ? { ...s.best, [lv.id]: { stars: Math.max(final.stars, prev?.stars ?? 0), total: final.total, picks: sc.picks } } : { ...s.best, [lv.id]: { ...prev, stars: Math.max(prev.stars, final.stars) } },
               gems: s.gems + (loved ? ECONOMY.rebate : 0),
             };
           });
           if (loved) setTimeout(() => say(`${lv.name} loved your design! +💎${ECONOMY.rebate}`), 2600);
-          go({ step: 'results' });
+          go({ final });
         }}
-      />
-    );
-    if (sc.step === 'results') body = (
-      <Results levelId={lv.id} picks={sc.picks} stars={result.stars} next={isRanked(lv.id) ? "Judges' ranking" : 'Kryssy texted you 💬'}
         onNext={() => go({ step: isRanked(lv.id) ? 'ranking' : 'post' })} />
     );
     if (sc.step === 'ranking') body = (
-      <Ranking levelId={lv.id} picks={sc.picks} total={result.total} save={save}
+      <Ranking levelId={lv.id} picks={sc.picks} total={(sc.final ?? result).total} save={save}
         onSabotage={(who) => {
           update((s) => ({ ...s, cards: s.cards - 1, sabotaged: { ...s.sabotaged, [lv.id]: [...(s.sabotaged[lv.id] ?? []), who] } }));
           sfx.flash();
@@ -373,14 +376,28 @@ export default function App() {
         onNext={() => go({ step: 'post' })} />
     );
     if (sc.step === 'post') {
-      const rank = isRanked(lv.id) ? rankOf(rankClient(save, lv.id, result.total)) : undefined;
-      const lines = [lv.post[result.stars] ?? lv.post[2]];
-      if (designIdsIn(sc.picks).length && result.stars >= 2) lines.push(COPY.ownDesignAddon);
+      const fin = sc.final ?? { ...result, nudge: 0 };
+      const rank = isRanked(lv.id) ? rankOf(rankClient(save, lv.id, fin.total)) : undefined;
+      const lines = [lv.post[fin.stars] ?? lv.post[2]];
+      // what the judges actually reacted to
+      if (fin.stars < 3 && fin.worst) {
+        const w = fin.worst as { id: string };
+        const name = w.id.startsWith('design:') ? save.designs.find((d) => d.id === w.id.split(':')[1])?.name ?? 'your design' : itemById(w.id).name;
+        lines.push(`${name}? That was fighting the brief, darling.`);
+      }
+      if (lv.sponsor) {
+        const sp = SPONSORS[lv.sponsor as keyof typeof SPONSORS];
+        if (fin.sponsor >= 7) lines.push(`And the ${sp.name}? Worked in beautifully. The sponsor is thrilled.`);
+        else if (fin.sponsor <= 5) lines.push(`The ${sp.name} didn't go with anything else. The sponsor noticed.`);
+      }
+      if (fin.nudge >= 5) lines.push('On the runway it looked even better than on paper.');
+      else if (fin.nudge <= -5) lines.push('Something got lost between the sketch and the runway.');
+      if (designIdsIn(sc.picks).length && fin.stars >= 2) lines.push(COPY.ownDesignAddon);
       if (rank === 6) lines.push(COPY.lastPlace);
       const locked = rank === 6;
       body = (
         <PostMortem key={`${lv.id}-${JSON.stringify(sc.picks)}`} lines={lines}
-          pulseRedo={lv.id !== TUTORIAL.id && (result.stars === 1 || locked)} canRedo={lv.id !== TUTORIAL.id} moveOnLocked={locked}
+          pulseRedo={lv.id !== TUTORIAL.id && (fin.stars === 1 || locked)} canRedo={lv.id !== TUTORIAL.id} moveOnLocked={locked}
           onMsg={(t) => addMsg('kryssy', 'kryssy', t)}
           onRedo={() => setScreen({ ...sc, step: 'style', picks: {}, options: rollPicks(lv) })}
           onMoveOn={() => afterLevel(lv.id, sc.picks)} />
@@ -543,7 +560,7 @@ function MoodBoard({ levelId, save, onItem }: { levelId: string; save: Save; onI
             <img src={itemImg(lv.sponsor)} alt="" />
             <div>
               <b>Sponsored client</b>
-              <p>{lv.name} is part of a sponsorship, so the sponsor's piece, the {sp.name}, is locked into the look. Build the rest of the outfit around it.</p>
+              <p>{lv.name} is part of a sponsorship, so the sponsor's piece, the {sp.name}, is locked into the look. Build the rest of the outfit around it: the judges score how well everything works with it.</p>
             </div>
           </div>
         );
@@ -699,21 +716,37 @@ function Styler({ sc, save, onPicks, onBack, onMood, onHaul, onGift, onReorder, 
   );
 }
 
-function Results({ levelId, picks, stars, next, onNext }: { levelId: string; picks: Picks; stars: number; next: string; onNext: () => void }) {
+function Results({ levelId, picks, base, next, onScored, onNext }: {
+  levelId: string; picks: Picks; base: ReturnType<typeof scorePicks>; next: string; onScored: (f: Final) => void; onNext: () => void;
+}) {
   const lv = levelById(levelId);
   const [url, setUrl] = useState<string | null>(null);
+  const [final, setFinal] = useState<Final | null>(null);
   const [phase, setPhase] = useState(0);
-  useEffect(() => { lookUrl(levelId, stepsOf(lv, picks)).then(setUrl).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const done = useRef(false);
   useEffect(() => {
-    const ts = [setTimeout(() => setPhase(1), 700), ...Array.from({ length: stars }, (_, i) => setTimeout(() => sfx.star(i), 900 + i * 350)), setTimeout(() => setPhase(2), 1100 + stars * 350)];
+    const steps = stepsOf(lv, picks);
+    lookUrl(levelId, steps).then(setUrl).catch(() => {});
+    // the judges look at the render before the stars come in (tutorial: no judging needed)
+    (levelId === TUTORIAL.id ? Promise.resolve(null) : judgeLook(levelId, steps)).then((rating) => {
+      if (done.current) return; done.current = true;
+      const f = judged(lv, base, rating);
+      setFinal(f); onScored(f);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const stars = final?.stars ?? 0;
+  useEffect(() => {
+    if (!final) return;
+    const ts = [setTimeout(() => setPhase(1), 500), ...Array.from({ length: stars }, (_, i) => setTimeout(() => sfx.star(i), 700 + i * 350)), setTimeout(() => setPhase(2), 900 + stars * 350)];
     return () => ts.forEach(clearTimeout);
-  }, [stars]);
-  const label = SCORE_LABELS[stars as 1 | 2 | 3];
+  }, [final]); // eslint-disable-line react-hooks/exhaustive-deps
+  const label = SCORE_LABELS[(stars || 1) as 1 | 2 | 3];
   return (
     <div className="results">
       {url && <img className="shot reveal" src={url} alt="" />}
       <div className="flash" />
       <div className="results-panel">
+        {!final && <div className="judging"><img src={web('v2/cast/kryssy_judge.webp')} alt="" /><span>The judges are deliberating…</span></div>}
         {phase >= 1 && <Stars n={stars} size={44} animate />}
         {phase >= 2 && (
           <>

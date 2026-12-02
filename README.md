@@ -87,7 +87,7 @@ V2 lives in `v2/` and follows the revised concept doc and prototype script: Krys
 |---|---|
 | Levels, briefs, script lines, contestants | `v2/content/levels.mjs` |
 | Item library (230 pieces, each with 4 dials and keywords) | `v2/content/items.mjs` |
-| Scoring (fit 60, keywords 30, signature 10), pick shuffling, design chips, economy | `v2/content/rules.mjs` |
+| Scoring, pick shuffling, design chips, economy | `v2/content/rules.mjs` |
 | Balance checks | `npm run test:v2` |
 | Offline assets (clients, items, vibes, contestant looks, voice) | `v2/content/assets.mjs`, `tools/v2/gen-assets.mjs` |
 | Live render service (Cloudflare Worker `strut-render`) | `v2/worker/worker.js`, `tools/v2/deploy-worker.mjs` |
@@ -99,7 +99,22 @@ V2 lives in `v2/` and follows the revised concept doc and prototype script: Krys
 - References go to Runware as cached media IDs, which keeps renders at about 8 s. When a picker opens, the game renders all its options in the background, so taps usually feel instant.
 - Guards: only known items and Worker-made designs are accepted, there's a per-visitor rate limit, and a daily spend cap of $5 (`DAILY_CAP`).
 
-**Player designs.** Chips (color, vibe, material) plus optional text produce 4 capsule options from the Worker. The chosen one becomes a design language: in any slot, the Worker renders that slot's piece in the design. Designs score from their chips: dials from color and vibe, keywords from all chips and the text, plus the 10-point signature bonus.
+**Scoring.** Out of 100, from the pieces picked:
+- **Fit**, up to 60 (50 on sponsored Clients): each piece scores 15 per dial, minus 4 per step off the brief. Pieces are averaged, and each piece that clashes (fit under 25) costs 5 more.
+- **Sponsor match**, up to 10 on sponsored Clients: how well the other pieces sit with the sponsor's piece.
+- **Keywords**, 10 each: only counted on pieces that also fit.
+- **Signature**, 10: for using one of your own designs.
+
+Then the **judges** nudge the total by up to ±10. A vision model (Llama 4 Scout on Cloudflare Workers AI, through the Worker's `/judge` endpoint, with a Mistral fallback) rates the finished render against the brief from 1 to 10. Stars: under 34 is 1, 34–66 is 2, 67 and up is 3.
+
+Each slot offers 2 right picks (perfect Designer and Basic), 1 close Basic and 3 off-brief pieces, reshuffled every play. `npm run test:v2` checks the balance on every Client:
+- random looks reach 3★ at most 30% of the time;
+- a player picking right 70% of the time reaches it at least 35% of the time;
+- every Client's careful all-Basic look reaches 3★.
+
+Kryssy's Post Mortem names the piece that hurt most, the sponsor match, and what the judges thought of the render.
+
+**Player designs.** A step-by-step creator: Color, Vibe and Material image grids, then optional details. Or **Describe my design** (one prompt, chips inferred from the text), or **Surprise me** (💎10). The Worker produces 4 capsule options. The chosen one becomes a design language: in any slot, the Worker renders that slot's piece in the design. Designs score from their chips: dials from color and vibe, keywords from all chips and the text, plus the 10-point signature bonus.
 
 **Commands**
 ```bash

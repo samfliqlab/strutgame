@@ -408,3 +408,6 @@ img { display: block; }
 .sponsor-card img { width: 64px; height: 64px; border-radius: 12px; background: #eceaef; object-fit: contain; flex: none; }
 .sponsor-card b { display: block; color: var(--gold); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
 .sponsor-card p { margin: 4px 0 0; font-size: 13px; line-height: 1.35; }
+.judging { display: flex; align-items: center; gap: 10px; padding: 10px 16px 10px 10px; border-radius: 999px; background: rgba(0,0,0,.55); animation: pulse 1.4s infinite; }
+.judging img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; object-position: top; }
+.judging span { font-style: italic; }
