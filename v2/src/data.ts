@@ -17,7 +17,7 @@ export type Contestant = Exclude<Speaker, 'kryssy' | 'you'>;
 export type Thread = 'group' | 'kryssy';
 
 export const R2 = 'https://pub-7b82c7266e404a59b287746a6f174f56.r2.dev';
-export const WORKER = 'https://strutgame.sam-712.workers.dev';
+export const WORKER = 'https://strut-render.sam-712.workers.dev';
 /** Phone-sized copy of an offline asset, e.g. web('v2/items/x.webp'). */
 export const web = (key: string) => `${R2}/${key.replace(/^v2\//, 'v2/web/')}`;
 export const itemImg = (id: string) => web(`v2/items/${id}.webp`);

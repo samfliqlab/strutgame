@@ -90,7 +90,7 @@ V2 lives in `v2/` and follows the revised concept doc and prototype script: Krys
 | Scoring (fit 60, keywords 30, signature 10), pick shuffling, design chips, economy | `v2/content/rules.mjs` |
 | Balance checks | `npm run test:v2` |
 | Offline assets (clients, items, vibes, contestant looks, voice) | `v2/content/assets.mjs`, `tools/v2/gen-assets.mjs` |
-| Live render service (Cloudflare Worker `strutgame`) | `v2/worker/worker.js`, `tools/v2/deploy-worker.mjs` |
+| Live render service (Cloudflare Worker `strut-render`) | `v2/worker/worker.js`, `tools/v2/deploy-worker.mjs` |
 | Game UI | `v2/src/` |
 
 **How looks are made.** Every look step is rendered on demand by the Worker:

@@ -4,7 +4,7 @@
 //   NODE_USE_ENV_PROXY=1 node tools/v2/prebuild-tutorial.mjs
 import { TUTORIAL } from '../../v2/content/levels.mjs';
 
-const WORKER = 'https://strutgame.sam-712.workers.dev';
+const WORKER = 'https://strut-render.sam-712.workers.dev';
 const paths = [];
 let level = [[]];
 for (const slot of TUTORIAL.slots) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Builds the Strut V2 render Worker (catalog + worker.js) and deploys it to the Cloudflare Worker
-// "strutgame", keeping its RUNWARE_API_KEY secret.
+// "strut-render" (NOT "strutgame": that one is connected to the GitHub repo and Cloudflare rebuilds it
+// as a static site on every push), keeping its RUNWARE_API_KEY secret.
 //
 //   CLOUDFLARE_API_TOKEN=... node tools/v2/deploy-worker.mjs [--dry-run]
 // Behind a proxy that injects the token: leave CLOUDFLARE_API_TOKEN unset, run with NODE_USE_ENV_PROXY=1.
@@ -8,7 +9,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { ITEMS, LEVELS, SLOT_KINDS, SPONSORS, CHIPS } from './catalog-source.mjs';
 
 const ACCOUNT = '712a78c8f01be96acf60d9033bca31e3';
-const SCRIPT = 'strutgame';
+const SCRIPT = 'strut-render';
 const KV_ID = '05902c95d9544339bbd17e9bd8e203cc';
 const PUBLIC_BASE = 'https://pub-7b82c7266e404a59b287746a6f174f56.r2.dev';
 
@@ -53,5 +54,5 @@ console.log(j.success ? `deployed ${SCRIPT}` : JSON.stringify(j.errors));
 // make sure the Runware key survived the deploy
 const sec = await (await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}/secrets`, { headers: token ? { authorization: `Bearer ${token}` } : {} })).json();
 const hasKey = (sec.result || []).some((x) => x.name === 'RUNWARE_API_KEY');
-console.log(hasKey ? 'RUNWARE_API_KEY secret: present' : 'WARNING: RUNWARE_API_KEY secret is missing. Add it in Cloudflare: Workers > strutgame > Settings > Variables and Secrets');
+console.log(hasKey ? 'RUNWARE_API_KEY secret: present' : 'WARNING: RUNWARE_API_KEY secret is missing. Add it in Cloudflare: Workers > strut-render > Settings > Variables and Secrets');
 process.exit(j.success && hasKey ? 0 : 1);
